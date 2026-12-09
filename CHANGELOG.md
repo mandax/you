@@ -148,6 +148,16 @@ of them at once.
 
 ### Changed
 
+- **Registration and the other email inputs now refuse an address whose
+  domain has an empty label** (a leading dot, a trailing dot, or two dots in
+  a row, as in `a@b..c`). The IDNA library that the mailer uses since this
+  release stops on such a domain, so a registration or a password reset with
+  one gave a 500 on an instance that sends mail over SMTP. The same rule
+  applies to invitations, SCIM, the API, the change-email form and the
+  first-admin task. An existing account with such an address keeps it, but
+  mail to it still fails. The user can change the address in the account
+  settings, or a SCIM client can replace it.
+
 - **The CSS build no longer uses Node.** The `tailwind` hex package now runs
   the standalone Tailwind CLI, as the `esbuild` package already does for the
   JavaScript. `package.json`, `package-lock.json` and the `nodejs`/`npm`

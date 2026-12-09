@@ -36,13 +36,21 @@ defmodule You.Accounts.User do
     |> validate_email(opts)
   end
 
+  @doc """
+  The format of an email that any input accepts: no `@`, `,`, `;` or
+  whitespace outside the one `@`, and a domain with no empty label (no
+  leading dot, trailing dot or two dots in a row).
+
+  The mailer punycode-encodes the domain with `:idna`, which exits on an
+  empty label, so an address that passes here must not have one.
+  """
+  def email_format, do: ~r/^[^@,;\s]+@[^@,;\s.]+(\.[^@,;\s.]+)*$/
+
   defp validate_email(changeset, opts) do
     changeset =
       changeset
       |> validate_required([:email])
-      |> validate_format(:email, ~r/^[^@,;\s]+@[^@,;\s]+$/,
-        message: "must have the @ sign and no spaces"
-      )
+      |> validate_format(:email, email_format(), message: "must have the @ sign and no spaces")
       |> validate_length(:email, max: 160)
 
     if Keyword.get(opts, :validate_unique, true) do
