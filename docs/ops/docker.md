@@ -60,6 +60,7 @@ docker run -d \
 | `PHX_SERVER` | No | `true` | Set to start the HTTP server |
 | `RELEASE_NODE` | No | `you@you.example.com` | Erlang node name (for Erlang distribution) |
 | `RELEASE_COOKIE` | No | random per boot | Erlang cookie. When unset a random per-boot value is used (fail closed); the `erlang_cookie` setting in the database overrides it at boot |
+| `ERL_EPMD_PORT` | No | `4369` | Port of the Erlang port mapper. Must be the same on You and on each consumer app that calls it over Erlang distribution |
 | `DNS_CLUSTER_QUERY` | No | (none) | DNS cluster query for distributed Erlang |
 | `API_TOKEN` | No | (none) | Seeds the `api_token` setting on first boot. Unset or blank leaves the management API disabled (`403`). The console owns it afterwards |
 | `ANALYTICS_SRC` | No | (none) | Seeds `analytics_src`. Plausible-compatible script URL; both this and the domain must be set or nothing is emitted |

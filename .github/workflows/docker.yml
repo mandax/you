@@ -5,7 +5,7 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
@@ -40,3 +40,12 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      # The `release` branch points at the commit of the newest published
+      # image. A platform that deploys on a push to a branch (a Coolify app
+      # with auto-deploy, for example) can follow `release` to deploy each
+      # new image after it is published, with the docker-compose.yml of the
+      # same commit. A pre-release tag (v1.2.0-rc.1) does not move it.
+      - name: Move the release branch to this tag
+        if: ${{ !contains(github.ref_name, '-') }}
+        run: git push --force origin "HEAD:refs/heads/release"

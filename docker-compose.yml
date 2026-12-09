@@ -5,7 +5,10 @@
 #   docker compose exec you bin/you eval 'You.Release.bootstrap_admin("you@example.com", "a-long-password")'
 #
 # See docs/quickstart.md. For the multi-app deployment, read docs/ops/deploy.md
-# instead — this file provisions exactly one app from the environment.
+# instead — by default this file provisions exactly one app from the
+# environment. A platform that deploys this file from git (Coolify, for
+# example) can run a multi-app instance from it too: set YOU_MODE=multi and
+# set the other values below in the platform, not in this file.
 
 services:
   you:
@@ -38,7 +41,9 @@ services:
       PHX_HOST: ${PHX_HOST:?set PHX_HOST to the public hostname}
       # https unless You is reached over plain http (localhost, private network).
       PHX_SCHEME: ${PHX_SCHEME:-https}
-      DATABASE_PATH: /data/you/you.db
+      # Keep the file name of an existing database when you move one into the
+      # volume (for example prod.db from a docker run deployment).
+      DATABASE_PATH: ${DATABASE_PATH:-/data/you/you.db}
 
       # The one app this instance serves. These seed the app on FIRST boot
       # only — after that the console owns it, so edits made there survive
@@ -46,7 +51,7 @@ services:
       # All optional: unset, You provisions an app whose callback points back
       # at this instance, which you repoint from the console once your app has
       # a callback route.
-      YOU_MODE: single
+      YOU_MODE: ${YOU_MODE:-single}
       SINGLE_APP_SLUG: ${SINGLE_APP_SLUG:-app}
       SINGLE_APP_NAME: ${SINGLE_APP_NAME:-My App}
       SINGLE_APP_CALLBACK_URL: ${SINGLE_APP_CALLBACK_URL:-}
@@ -63,10 +68,15 @@ services:
       MAIL_FROM: ${MAIL_FROM:-}
 
       # ── Secrets ─────────────────────────────────────────────────
-      # Deliberately absent. SECRET_KEY_BASE and JWT_SIGNING_KEY are generated
-      # on first boot and persisted to the volume with 0600. A value shipped
-      # in this file would be shared by every install of You on earth, and
+      # Empty by default: SECRET_KEY_BASE and JWT_SIGNING_KEY are then
+      # generated on first boot and persisted to the volume with 0600. Set
+      # them only to keep the keys of an existing deployment, so its
+      # sessions, encrypted settings and issued tokens stay valid. Never put
+      # a value in this file: it would be shared by every install of You, and
       # anyone could forge tokens against any of them.
+      SECRET_KEY_BASE: ${SECRET_KEY_BASE:-}
+      JWT_SIGNING_KEY: ${JWT_SIGNING_KEY:-}
+      JWT_KEY_ID: ${JWT_KEY_ID:-}
 
       # ── Optional ────────────────────────────────────────────────
       # Bearer token for the management REST API. Unset disables it.
@@ -101,6 +111,19 @@ services:
       # against a real request through your real chain. Turn on, send one
       # request, read the log, turn back off — not left-on configuration.
       TRUSTED_PROXY_HOPS_DEBUG: ${TRUSTED_PROXY_HOPS_DEBUG:-}
+      # Seed the analytics settings on first boot. Unset, no script is added.
+      ANALYTICS_SRC: ${ANALYTICS_SRC:-}
+      ANALYTICS_DOMAIN: ${ANALYTICS_DOMAIN:-}
+
+      # ── Erlang distribution ─────────────────────────────────────
+      # Only for consumer apps that call You over Erlang distribution (see
+      # docs/ops/erlang-distribution.md). Unset, the release uses its own
+      # defaults: a long name from HOSTNAME and a random cookie per boot.
+      # ERL_EPMD_PORT must be the same on You and on each consumer app.
+      RELEASE_DISTRIBUTION: ${RELEASE_DISTRIBUTION:-}
+      RELEASE_NODE: ${RELEASE_NODE:-}
+      RELEASE_COOKIE: ${RELEASE_COOKIE:-}
+      ERL_EPMD_PORT: ${ERL_EPMD_PORT:-4369}
     volumes:
       # Named, not bind-mounted, and never anonymous: the SQLite file, the
       # generated secrets and the WAL all live here. Losing it is losing every
