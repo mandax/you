@@ -28,8 +28,9 @@
 # ---- Build stage ----
 FROM hexpm/elixir:1.19.5-erlang-28.5.0.1-alpine-3.21.7 AS builder
 
-# build-base/git for native deps; nodejs/npm for the Tailwind v4 CLI.
-RUN apk add --no-cache build-base git nodejs npm
+# build-base/git for native deps. The tailwind and esbuild hex packages
+# download their own standalone binaries, so the image needs no Node.
+RUN apk add --no-cache build-base git
 
 WORKDIR /app
 
@@ -41,10 +42,6 @@ COPY mix.exs mix.lock ./
 RUN mix deps.get --only prod
 RUN mix deps.compile
 
-# Node deps for the Tailwind CLI (cached by package.json)
-COPY package.json ./
-RUN npm install
-
 # Copy the rest of the application
 COPY assets assets
 COPY lib lib
@@ -54,6 +51,7 @@ COPY rel rel
 
 # Build assets in the image (compile → tailwind → esbuild → digest), so the
 # CSS/JS bundles are produced here rather than committed. Then cut the release.
+RUN MIX_ENV=prod mix tailwind.install --if-missing
 RUN MIX_ENV=prod mix esbuild.install --if-missing
 RUN MIX_ENV=prod mix assets.deploy
 RUN MIX_ENV=prod mix release

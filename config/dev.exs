@@ -39,15 +39,7 @@ config :you, YouWeb.Endpoint,
   secret_key_base: "/IDzX034gJzQ59Uip5jFFMqOSZp5Lkgds2vm1W/1YlvJ9zqeofy3xmnj0JnDPltr",
   watchers: [
     esbuild: {Esbuild, :install_and_run, [:you, ~w(--sourcemap=inline --watch)]},
-    npx: [
-      "tailwindcss",
-      "-i",
-      "assets/css/app.css",
-      "-o",
-      "priv/static/assets/css/app.css",
-      "--watch",
-      cd: Path.expand("..", __DIR__)
-    ]
+    tailwind: {Tailwind, :install_and_run, [:you, ~w(--watch)]}
   ]
 
 # Enable dev routes for dashboard and mailbox

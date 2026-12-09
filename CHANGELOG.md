@@ -111,6 +111,21 @@ of them at once.
   unless you already worked around the gap by injecting the variable some
   other way, which you can now remove.
 
+### Changed
+
+- **The CSS build no longer uses Node.** The `tailwind` hex package now runs
+  the standalone Tailwind CLI, as the `esbuild` package already does for the
+  JavaScript. `package.json`, `package-lock.json` and the `nodejs`/`npm`
+  packages of the Docker build stage are gone. The version is now pinned in
+  `config/config.exs` at 4.3.5, the version that the published image already
+  used: the Docker build ran `npm install` without the lockfile, so it took
+  the newest 4.x and not the 4.3.0 of `package-lock.json`. The CSS in the
+  image is byte-for-byte the same. A build from source now downloads the
+  Tailwind binary from GitHub releases (`mix tailwind.install`) instead of
+  from the npm registry: if your build host has an egress allowlist, allow
+  `github.com` in place of `registry.npmjs.org`. No action is needed for the
+  published image.
+
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
 ### Requires your attention

@@ -51,9 +51,6 @@ you_dev.db
 # placeholders only; every real secret is generated on first boot.
 !.env.example
 
-# Node.js dependencies (used by Tailwind CLI build pipeline)
-/node_modules/
-
 # Built asset bundles — produced by `mix assets.deploy` (now built in the Docker image)
 /priv/static/assets/css/app.css
 /priv/static/assets/js/app.js
