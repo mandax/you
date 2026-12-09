@@ -40,7 +40,18 @@ RUN mix local.hex --force && mix local.rebar --force
 # Fetch dependencies (cached by mix.exs/mix.lock checksum)
 COPY mix.exs mix.lock ./
 RUN mix deps.get --only prod
-RUN mix deps.compile
+
+# Copy the compile-time config before the deps compile, so a change to the
+# application code does not compile the deps or download the asset tools again.
+COPY config/config.exs config/prod.exs config/tailwind.sha256 config/
+RUN MIX_ENV=prod mix deps.compile
+
+# Download the tailwind and esbuild binaries (cached with the deps). Then stop
+# the build when the Tailwind binary does not match a hash in
+# config/tailwind.sha256: the download has no other integrity check.
+RUN MIX_ENV=prod mix assets.setup
+RUN grep "  $(ls _build/tailwind-*)\$" config/tailwind.sha256 > /tmp/tailwind.sha256 && \
+  sha256sum -c /tmp/tailwind.sha256
 
 # Copy the rest of the application
 COPY assets assets
@@ -51,8 +62,6 @@ COPY rel rel
 
 # Build assets in the image (compile → tailwind → esbuild → digest), so the
 # CSS/JS bundles are produced here rather than committed. Then cut the release.
-RUN MIX_ENV=prod mix tailwind.install --if-missing
-RUN MIX_ENV=prod mix esbuild.install --if-missing
 RUN MIX_ENV=prod mix assets.deploy
 RUN MIX_ENV=prod mix release
 

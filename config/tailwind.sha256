@@ -1,0 +1,15 @@
+# SHA-256 of the Tailwind CLI binaries that the Docker build accepts.
+#
+# The tailwind hex package downloads the binary over TLS and checks nothing
+# else. The Dockerfile checks the downloaded binary against this file and
+# stops the build when the hash differs or when no line names the binary.
+#
+# A change to the Tailwind version in config/config.exs needs new lines
+# here. Take them from sha256sums.txt of the GitHub release
+# (https://github.com/tailwindlabs/tailwindcss/releases/tag/v<version>), and
+# rename each file to the name that `mix tailwind.install` gives it:
+# tailwindcss-<target> --> _build/tailwind-<target>-<version>.
+#
+# Tailwind 4.3.5
+bb050edd13f15006d872a9bb1772b908618a8df6806d30bf095cba26a09e640b  _build/tailwind-linux-x64-musl-4.3.5
+564dad3028c029b0c69042c66a7a79873ed7289b73fcb7b37973fbf79cb9a32f  _build/tailwind-linux-arm64-musl-4.3.5

@@ -111,6 +111,14 @@ of them at once.
   unless you already worked around the gap by injecting the variable some
   other way, which you can now remove.
 
+- **A build from source downloads the Tailwind CLI from GitHub releases.**
+  Only for an Operator who builds the image or a release, on a host with an
+  egress allowlist. `mix assets.setup` (which the Dockerfile runs) now
+  fetches the Tailwind binary from `github.com`, which redirects to
+  `release-assets.githubusercontent.com`. Allow both hosts. Keep
+  `registry.npmjs.org`: the esbuild binary still comes from there. No action
+  is needed for the published image.
+
 ### Changed
 
 - **The CSS build no longer uses Node.** The `tailwind` hex package now runs
@@ -120,11 +128,9 @@ of them at once.
   `config/config.exs` at 4.3.5, the version that the published image already
   used: the Docker build ran `npm install` without the lockfile, so it took
   the newest 4.x and not the 4.3.0 of `package-lock.json`. The CSS in the
-  image is byte-for-byte the same. A build from source now downloads the
-  Tailwind binary from GitHub releases (`mix tailwind.install`) instead of
-  from the npm registry: if your build host has an egress allowlist, allow
-  `github.com` in place of `registry.npmjs.org`. No action is needed for the
-  published image.
+  image is byte-for-byte the same. The Docker build now checks the SHA-256
+  of the downloaded Tailwind binary against `config/tailwind.sha256`, and
+  stops when it does not match.
 
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
