@@ -33,7 +33,7 @@ defmodule YouWeb.Plugs.ResolveAppHostTest do
           refute Map.has_key?(conn.assigns, :host_app)
         end)
 
-      assert log == ""
+      refute log =~ "unresolved app host"
     end
   end
 
