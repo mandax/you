@@ -6,13 +6,16 @@ defmodule You.StubServer do
   collide with a client socket that the OS took from the ephemeral range,
   and then the test fails with `:eaddrinuse`.
 
+  The URL uses `127.0.0.1`, not `localhost`: the server listens on IPv4
+  loopback only, and `localhost` can resolve to `::1` first.
+
   Call `start!/1` from the test process. ExUnit stops the server when the
   test ends.
   """
 
   @doc """
   Starts `plug` on a free loopback port and returns its base URL, for
-  example `"http://localhost:41234"`.
+  example `"http://127.0.0.1:41234"`.
   """
   def start!(plug) do
     server =
@@ -22,6 +25,6 @@ defmodule You.StubServer do
       )
 
     {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-    "http://localhost:#{port}"
+    "http://127.0.0.1:#{port}"
   end
 end

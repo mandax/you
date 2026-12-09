@@ -25,12 +25,7 @@ defmodule You.Webhooks.DispatcherTest do
       Plug.Conn.send_resp(conn, status, "")
     end
 
-    server = start_supervised!({Bandit, plug: plug, port: 0, ip: :loopback})
-    on_exit(fn -> Process.unlink(server) end)
-
-    {:ok, {_ip, port}} = ThousandIsland.listener_info(server)
-
-    %{failures: failures, url: "http://localhost:#{port}/hook"}
+    %{failures: failures, url: You.StubServer.start!(plug) <> "/hook"}
   end
 
   defp create_endpoint(url, events) do
