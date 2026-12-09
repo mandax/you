@@ -52,8 +52,8 @@ One plan at a time.
 
 - Branch name: `<type>/<issue>-<short-slug>`, for example
   `fix/141-trusted-proxy-hops`. With no issue: `<type>/<short-slug>`.
-- Make a worktree for the branch from `origin/main`:
-  `git worktree add .claude/worktrees/<short-slug> -b <branch> origin/main`.
+- Run `git fetch origin main`. Then make a worktree for the branch from
+  `origin/main`: `git worktree add .claude/worktrees/<short-slug> -b <branch> origin/main`.
   The repo ignores `.claude/worktrees/`.
 - A branch that already holds the plan: use its worktree and stay on it.
 - Work only in that worktree. Do not touch other worktrees or the stash.
@@ -76,7 +76,8 @@ seam. Do the phases of the plan in order.
 - Run the compiler often.
 - Run only the test files that you touch during the work.
 - Keep the tests few and fast: one test for each behaviour, no duplicate
-  path. A test that writes to the database is `async: false`.
+  path. Use `async: true` unless the test changes global state (see the
+  async rule in `.claude/skills/code-review/standards.md`).
 - A test must fail on the bug that it names. Check it: break the code, see
   the test fail, restore the code.
 - Start an HTTP stub with `You.StubServer.start!/1`. Never use a fixed port.

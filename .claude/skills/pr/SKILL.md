@@ -47,17 +47,27 @@ Use this template for writing the PR body:
 **Blast Radius:** <one-word description>
 
 <optional: potential ramifications of merge>
+
+## Decisions to review
+
+<optional: decision --> reason, one line each>
+
+## Not in this PR
+
+<optional: what a reviewer looks for and does not find, and why>
 ```
 
 ## Sections
 
-Skip all preambles and keep prose brief. Use the domain language of the code and the tracker issue.
+Do not write a preamble. Keep the prose short. Use the words of the code, the
+issue and `CONTEXT.md`.
 
-Keep it simple (KIS): the fewest sections and visuals that make the point. KIS never overrides accuracy, the evidence or the merge danger.
+Keep it simple (KIS): use the fewest sections and visuals that show the
+point. KIS never removes accuracy, the evidence or the merge danger.
 
 ### Summary
 
-Pick the smallest view that makes the key point clear.
+Select the smallest view that shows the important point.
 
 - Show logic or an algorithm as pseudocode:
 
@@ -170,20 +180,37 @@ function expandSkill(command: string): string {
 
 #### Guidance
 
-Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed to answer the user's current question or the options to resolve the current discussion point.
+Put each visual next to the short text that it supports. Keep only the
+calls, files, props, states and boundaries that the reviewer needs.
 
-You may use one of these, you may use several, it is unlikely you will use all of them. Use your judgement and don't overwhelm the user.
+Use one visual or a small number of them. Do not use all of them.
 
 ### Evidence
 
-Concrete evidence that the change works. Show a before and after.
+Show that the change works. Give a before and an after.
 
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
+For a visual change, a screenshot is the best evidence.
 
-Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
+For other changes, give test results or console output. Name the test that
+failed before the change and passes after it.
 
 ### Merge Danger
 
-Describe whether it's a one-way or two-way door. You can walk back through two-way doors, but not one-way doors. A PR that is cheap to roll back is lower risk. Changes that involve destructive actions or hard-to-reverse decisions are one-way doors.
+Say if the PR is a one-way door or a two-way door. You can revert a two-way
+door. You cannot revert a one-way door: a destructive migration, a deleted
+column, a changed token format or a removed env var. A PR that is easy to
+revert has less risk.
 
-The blast radius is the potential impact or scope of the changes introduced by this PR. Consider all possibilities. Examples are layout shift, breakages for consumers, mobile responsiveness, etc.
+The blast radius is the area that the PR can break. Examples: the login
+flow, the apps that use the API, the Operator's deploy, the console layout.
+
+### Decisions to review
+
+Optional. Put each decision on the left and its reason on the right, in a
+code block. List each open question of the plan that you closed with its
+recommendation.
+
+### Not in this PR
+
+Optional. Name what a reviewer looks for and does not find, and give the
+reason.

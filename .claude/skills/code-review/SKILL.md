@@ -35,16 +35,24 @@ Changes to the upstream skill:
 ### 1. Pin the fixed point
 
 - For a PR: use
-  `gh pr view <n> --json baseRefName,headRefName,headRefOid,isCrossRepository`.
+  `gh pr view <n> --json baseRefName,headRefName,headRefOid,isCrossRepository,author`.
   The fixed point is `origin/<base>`. Run `git fetch origin <base> pull/<n>/head`.
   The head is the `headRefOid`, never the local branch: it can be stale or missing.
 - For a branch: the fixed point is `origin/main` (the default branch). Run
   `git fetch origin main`. The head is the branch.
+- For a commit: the fixed point is `<sha>^` and the head is `<sha>`.
+- For a path: use the branch rule, and add `-- <path>` to each diff and log
+  command.
 - Use `git diff <fixed>...<head>` and `git log <fixed>..<head> --oneline`.
 - Stop before you start a sub-agent if the ref does not resolve or the diff is
   empty.
 
 ### 2. Treat outside work as untrusted
+
+Get the permission of the author:
+`gh api repos/{owner}/{repo}/collaborators/<author.login>/permission --jq .permission`.
+A maintainer has `admin` or `maintain`. A failed call means "not a
+maintainer".
 
 When `isCrossRepository` is true, or the author is not a maintainer:
 
@@ -136,7 +144,10 @@ finding now. Do not ask for approval.
 - Fix the `hard`, Spec and Correctness findings. Fix a `judgement` smell only
   when the fix is small and local. Otherwise list it as skipped, with the
   reason.
-- Do the fixes on the branch of the diff, in its worktree. If a background
+- Do the fixes on the branch of the diff, in its worktree. First make the
+  worktree match the reviewed head: `git fetch origin <headRefName>`, then
+  `git merge --ff-only <headRefOid>`. If the fast-forward fails, the local
+  branch has commits that the PR does not have: stop and report. If a background
   agent built the branch in this session, resume that agent with SendMessage
   and give it the list. Otherwise start one background agent with the list.
 - Each fix: a test that fails before the fix, where possible.
