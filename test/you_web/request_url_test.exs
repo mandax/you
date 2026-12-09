@@ -16,6 +16,11 @@ defmodule YouWeb.RequestURLTest do
 
   alias YouWeb.RequestURL
 
+  # `capture_log/1` also collects log lines from other processes, for
+  # example a webhook delivery of an earlier test. So a test checks for the
+  # absence of this module's own warning, not for an empty log.
+  @refused_host_log "refused non-allowlisted request host"
+
   # `YouWeb.Endpoint.host/0` reads a persistent_term the endpoint populates
   # on boot, so it can only be called once the app is running — a module
   # attribute would evaluate it at compile time and crash.
@@ -74,7 +79,7 @@ defmodule YouWeb.RequestURLTest do
           assert URI.parse(RequestURL.url(conn, "/x")).host == app_host
         end)
 
-      assert log == ""
+      refute log =~ @refused_host_log
     end
 
     test "a host that merely resembles the pattern but names no app still falls back", %{} do
@@ -98,7 +103,7 @@ defmodule YouWeb.RequestURLTest do
           assert URI.parse(RequestURL.url(conn, "/x")).host == canonical()
         end)
 
-      assert log == ""
+      refute log =~ @refused_host_log
     end
 
     test "matches case-insensitively" do
@@ -109,7 +114,7 @@ defmodule YouWeb.RequestURLTest do
           assert URI.parse(RequestURL.url(conn, "/x")).host == canonical()
         end)
 
-      assert log == ""
+      refute log =~ @refused_host_log
     end
 
     test "tolerates a single trailing dot (the DNS root label)" do
@@ -120,7 +125,7 @@ defmodule YouWeb.RequestURLTest do
           assert URI.parse(RequestURL.url(conn, "/x")).host == canonical()
         end)
 
-      assert log == ""
+      refute log =~ @refused_host_log
     end
 
     test "a LiveView socket's host_uri resolves the same way" do
@@ -131,7 +136,7 @@ defmodule YouWeb.RequestURLTest do
           assert URI.parse(RequestURL.url(allowed, "/x")).host == canonical()
         end)
 
-      assert log == ""
+      refute log =~ @refused_host_log
     end
 
     test "a live %Phoenix.LiveView.Socket{} is accepted directly, reading its own host_uri" do
