@@ -1414,8 +1414,6 @@ defmodule YouWeb.ConsoleLiveTest do
     end
 
     test "discover autofills the generic form from the issuer", %{conn: conn} do
-      port = 45_950
-
       plug = fn conn, _opts ->
         body =
           Jason.encode!(%{
@@ -1431,15 +1429,14 @@ defmodule YouWeb.ConsoleLiveTest do
         |> Plug.Conn.send_resp(200, body)
       end
 
-      server = start_supervised!({Bandit, plug: plug, port: port, ip: :loopback})
-      on_exit(fn -> Process.unlink(server) end)
+      issuer = You.StubServer.start!(plug)
 
       {:ok, lv, _html} = live(conn, "/console/providers")
       render_click(lv, "select_new_provider_preset", %{"value" => "generic"})
 
       html =
         lv
-        |> form("form[phx-submit=discover_provider]", %{"issuer" => "http://localhost:#{port}"})
+        |> form("form[phx-submit=discover_provider]", %{"issuer" => issuer})
         |> render_submit()
 
       assert html =~ "https://idp.example.com/authorize"

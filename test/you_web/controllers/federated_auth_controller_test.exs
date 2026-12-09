@@ -43,8 +43,9 @@ defmodule YouWeb.FederatedAuthControllerTest do
   # exercise what happens *after* `verify_state/3` succeeds. `email` becomes
   # the account's email, so callers minting more than one from the same test
   # get distinct users.
-  defp github_mock!(port, email) do
+  defp github_mock!(email) do
     test_pid = self()
+    github_id = System.unique_integer([:positive])
 
     plug = fn c, _opts ->
       send(test_pid, {:hit, c.request_path})
@@ -55,7 +56,7 @@ defmodule YouWeb.FederatedAuthControllerTest do
             Jason.encode!(%{"access_token" => "gho_x"})
 
           "/user" ->
-            Jason.encode!(%{"id" => port, "login" => "octo#{port}"})
+            Jason.encode!(%{"id" => github_id, "login" => "octo#{github_id}"})
 
           "/user/emails" ->
             Jason.encode!([%{"email" => email, "primary" => true, "verified" => true}])
@@ -66,9 +67,7 @@ defmodule YouWeb.FederatedAuthControllerTest do
       |> Plug.Conn.send_resp(200, body)
     end
 
-    server = start_supervised!({Bandit, plug: plug, port: port, ip: :loopback}, id: make_ref())
-    on_exit(fn -> Process.unlink(server) end)
-    base = "http://localhost:#{port}"
+    base = You.StubServer.start!(plug)
 
     original = Application.get_env(:you, :github_api_base_url)
     Application.put_env(:you, :github_api_base_url, base)
@@ -606,7 +605,7 @@ defmodule YouWeb.FederatedAuthControllerTest do
     # actual nonce cookie the first request set.
     test "a github-kind provider routes through the adapter, not the OIDC userinfo fetch",
          %{conn: conn} do
-      github_mock!(45_961, "octo@example.com")
+      github_mock!("octo@example.com")
 
       {conn, state} = start_flow(conn, "github")
 
@@ -638,7 +637,7 @@ defmodule YouWeb.FederatedAuthControllerTest do
     test "a session-started flow: the consumer app gets its code and its own state back", %{
       conn: conn
     } do
-      github_mock!(45_966, "session-ctx@example.com")
+      github_mock!("session-ctx@example.com")
 
       {:ok, _app, _secret} =
         You.Admin.create_app(%{
@@ -679,7 +678,7 @@ defmodule YouWeb.FederatedAuthControllerTest do
 
     test "a ctx-started flow, no session at all: the consumer app still gets its code and state",
          %{conn: conn} do
-      github_mock!(45_967, "ctx-handoff@example.com")
+      github_mock!("ctx-handoff@example.com")
 
       {:ok, _app, _secret} =
         You.Admin.create_app(%{

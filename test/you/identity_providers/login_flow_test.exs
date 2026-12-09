@@ -110,7 +110,8 @@ defmodule You.IdentityProviders.LoginFlowTest do
 
     test "a tampered state is refused" do
       {state, nonce} = IdentityProviders.start_login_flow("google", @ctx)
-      tampered = String.replace(state, ~r/[a-zA-Z0-9]/, "x", global: false)
+      <<first, rest::binary>> = state
+      tampered = <<if(first == ?A, do: ?B, else: ?A), rest::binary>>
 
       assert {:error, :state_mismatch} =
                IdentityProviders.consume_login_flow("google", tampered, nonce)
