@@ -13,6 +13,33 @@ of them at once.
 
 ### Requires your attention
 
+- **Security updates for the HTTP server and the framework dependencies.
+  Upgrade every instance.** `mix deps.get` reported 42 public advisories in
+  13 locked packages; this release closes all of them. The ones that apply
+  to a running instance:
+  - **Bandit 1.12.1 → 1.15.0**, the HTTP server: 12 HIGH advisories, most of
+    them about HTTP/2 flow control, request bodies and header blocks that a
+    client can use to hold processes or memory (EEF-CVE-2026-74836,
+    -105659, -108525, -108529, -109584, -110499, -111101, -111103,
+    -113436, -114213, -115269, -116078). Also EEF-CVE-2026-105660 (MEDIUM):
+    an unvalidated HTTP/1 request-target authority let a client choose
+    `conn.host`, which the per-app hostname routing (#121) reads.
+  - **Phoenix 1.8.9 → 1.8.17**: EEF-CVE-2026-128361 and EEF-CVE-2026-129344
+    (HIGH), crashes in Presence and in the broadcast dispatch.
+  - **Phoenix LiveView 1.1.30 → 1.1.35**: EEF-CVE-2026-126334 (a join with
+    no `"url"` skipped the `live_session` `on_mount` hooks),
+    EEF-CVE-2026-144442 (XSS in `dynamic_tag/1`) and EEF-CVE-2026-64941
+    (open redirect in `validate_local_url!/2`).
+  - **DBConnection 2.10.1 → 2.10.3**: EEF-CVE-2026-133555 (HIGH). **Ecto
+    3.14.0 → 3.14.3**: EEF-CVE-2026-118391 (HIGH). **JOSE 1.11.12 →
+    1.11.13**: EEF-CVE-2026-65625 to -65632, one HIGH. **Mint 1.9.3 →
+    1.11.0**, the HTTP client of outbound requests: six advisories, two
+    HIGH.
+  - Also Plug, Plug.Crypto, Phoenix.HTML, Decimal and IDNA (the last needs
+    Swoosh 1.26.3 → 1.31.0). Each advisory ID is in the PR.
+
+  No configuration changes. No migration.
+
 - **Password reset redirected to an unvalidated `callback_url` (#140) —
   account takeover for any instance with more than one registered app (or
   one leaked app secret), open redirect otherwise. Exposure window is
