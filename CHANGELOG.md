@@ -13,6 +13,43 @@ of them at once.
 
 ### Requires your attention
 
+- **Security updates for the HTTP server and the framework dependencies.
+  Upgrade every instance.** `mix deps.get` reported 42 public advisories in
+  13 locked packages. This release moves each package to the lowest version
+  that closes all of its advisories. No configuration change, no migration.
+  - **Bandit 1.12.1 → 1.14.1**, the HTTP server. 12 HIGH, mostly HTTP/2 flow
+    control, request bodies and header blocks that let a client hold
+    processes or memory: EEF-CVE-2026-74836, -105659, -108525, -108529,
+    -109584, -110499, -111101, -111103, -113436, -114213, -115269, -116078.
+    3 MEDIUM: EEF-CVE-2026-75484 (HTTP/2 header values with CR, LF or NUL),
+    -105660 (an unvalidated HTTP/1 request-target authority lets a client
+    choose `conn.host`, which the per-app hostname routing of #121 reads),
+    -110314 (WebSocket frames still reach the handler after a server close).
+  - **Phoenix 1.8.9 → 1.8.17**, 2 HIGH: EEF-CVE-2026-128361 (an unsanitized
+    Presence key crashes the Presence tracker), EEF-CVE-2026-129344 (a client
+    that selects the V1 serializer can deny service to all clients of a
+    shared topic with a binary broadcast).
+  - **Phoenix LiveView 1.1.30 → 1.1.35**: EEF-CVE-2026-126334 (a join with
+    no `"url"` skips the `live_session` `on_mount` hooks), EEF-CVE-2026-144442
+    (XSS in `dynamic_tag/1` through the tag name), EEF-CVE-2026-64941 (open
+    redirect in `redirect/2` through ASCII tab, LF and CR).
+  - **Phoenix.HTML 4.3.0 → 4.4.0**: EEF-CVE-2026-117645 (attribute injection
+    through unvalidated attribute names).
+  - **Plug 1.20.3 → 1.20.4**: EEF-CVE-2026-120287 (the multipart `:length`
+    limit does not count part and header framing). **Plug.Crypto 2.2.0 →
+    2.2.1**: EEF-CVE-2026-105963 (the secret key base can appear in a stack
+    trace).
+  - **DBConnection 2.10.1 → 2.10.3**, HIGH: EEF-CVE-2026-133555. **Ecto
+    3.14.0 → 3.14.3**, HIGH: EEF-CVE-2026-118391. **Decimal 3.1.1 → 3.1.2**:
+    EEF-CVE-2026-97853.
+  - **JOSE 1.11.12 → 1.11.13**, the JWT library: EEF-CVE-2026-65625 to
+    -65632 (eight advisories, -65629 HIGH).
+  - **Mint 1.9.3 → 1.10.2**, the HTTP client of outbound requests: 2 HIGH,
+    EEF-CVE-2026-82728 and -91043; 4 MEDIUM, -82672, -82729, -92103, -94194.
+  - **IDNA 7.1.0 → 8.0.0**: EEF-CVE-2026-117678. It needs Swoosh 1.26.3 →
+    1.30.0. See "Changed" for the email rule that comes with it.
+  - **lazy_html 0.1.11 → 0.1.13**, test only: EEF-CVE-2026-92106.
+
 - **Password reset redirected to an unvalidated `callback_url` (#140) —
   account takeover for any instance with more than one registered app (or
   one leaked app secret), open redirect otherwise. Exposure window is
@@ -120,6 +157,16 @@ of them at once.
   is needed for the published image.
 
 ### Changed
+
+- **Registration and the other email inputs now refuse an address whose
+  domain has an empty label** (a leading dot, a trailing dot, or two dots in
+  a row, as in `a@b..c`). The IDNA library that the mailer uses since this
+  release stops on such a domain, so a registration or a password reset with
+  one gave a 500 on an instance that sends mail over SMTP. The same rule
+  applies to invitations, SCIM, the API, the change-email form and the
+  first-admin task. An existing account with such an address keeps it, but
+  mail to it still fails. The user can change the address in the account
+  settings, or a SCIM client can replace it.
 
 - **The CSS build no longer uses Node.** The `tailwind` hex package now runs
   the standalone Tailwind CLI, as the `esbuild` package already does for the

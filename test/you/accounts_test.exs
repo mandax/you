@@ -11,6 +11,17 @@ defmodule You.AccountsTest do
       refute user.confirmed_at
     end
 
+    # The mailer punycode-encodes the domain with :idna, which exits on an
+    # empty label. An address that passes here must not crash the mailer.
+    test "refuses an email whose domain has an empty label" do
+      for email <- ["a@b..c", "a@.b", "a@b."] do
+        assert {:error, changeset} = Accounts.register_user(%{email: email})
+        assert %{email: ["must have the @ sign and no spaces"]} = errors_on(changeset)
+      end
+
+      assert {:ok, _} = Accounts.register_user(%{email: "a@localhost"})
+    end
+
     test "get_user_by_email_and_password" do
       user = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
 

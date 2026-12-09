@@ -56,6 +56,13 @@ defmodule You.InvitationsTest do
       assert {:error, changeset} = Invitations.create(%{email: "not-an-email", app_id: app.id})
       assert %{email: [_ | _]} = errors_on(changeset)
     end
+
+    test "refuses an email whose domain has an empty label", %{app: app} do
+      for email <- ["a@b..c", "a@.b", "a@b."] do
+        assert {:error, changeset} = Invitations.create(%{email: email, app_id: app.id})
+        assert %{email: [_ | _]} = errors_on(changeset)
+      end
+    end
   end
 
   describe "looking up" do

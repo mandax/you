@@ -27,7 +27,7 @@ defmodule You.Invitations.Invitation do
     |> cast(attrs, [:email, :token, :role, :app_id, :invited_by_id])
     |> update_change(:email, &(&1 |> String.trim() |> String.downcase()))
     |> validate_required([:email, :token])
-    |> validate_format(:email, ~r/^[^@,;\s]+@[^@,;\s]+$/, message: "must be a valid email")
+    |> validate_format(:email, You.Accounts.User.email_format(), message: "must be a valid email")
     |> validate_length(:email, max: 160)
     |> foreign_key_constraint(:app_id)
     |> unique_constraint(:token)
