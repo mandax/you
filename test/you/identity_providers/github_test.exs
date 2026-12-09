@@ -11,7 +11,7 @@ defmodule You.IdentityProviders.GithubTest do
     :ok
   end
 
-  defp start_github_stub(port, user, emails) do
+  defp start_github_stub(user, emails) do
     test_pid = self()
 
     plug = fn conn, _opts ->
@@ -29,15 +29,12 @@ defmodule You.IdentityProviders.GithubTest do
       |> Plug.Conn.send_resp(200, body)
     end
 
-    server = start_supervised!({Bandit, plug: plug, port: port, ip: :loopback}, id: make_ref())
-    on_exit(fn -> Process.unlink(server) end)
-    Application.put_env(:you, :github_api_base_url, "http://localhost:#{port}")
+    Application.put_env(:you, :github_api_base_url, You.StubServer.start!(plug))
   end
 
   describe "fetch_identity/1" do
     test "returns sub/email/email_verified shaped like OIDC userinfo, verified primary email" do
       start_github_stub(
-        45_940,
         %{"id" => 42, "login" => "octocat"},
         [
           %{
@@ -66,7 +63,6 @@ defmodule You.IdentityProviders.GithubTest do
     # trusted — it reports an address even when it is unverified).
     test "reports email_verified: false when the primary address is unverified" do
       start_github_stub(
-        45_941,
         %{"id" => 7, "login" => "mallory"},
         [%{"email" => "mallory@example.com", "primary" => true, "verified" => false}]
       )
@@ -78,7 +74,6 @@ defmodule You.IdentityProviders.GithubTest do
 
     test "picks the primary address out of several emails, ignoring non-primary ones' verified flag" do
       start_github_stub(
-        45_942,
         %{"id" => 11, "login" => "multi-email"},
         [
           %{"email" => "old@example.com", "primary" => false, "verified" => false},
@@ -94,7 +89,6 @@ defmodule You.IdentityProviders.GithubTest do
 
     test "errors when the account has no primary email" do
       start_github_stub(
-        45_943,
         %{"id" => 9, "login" => "no-primary"},
         [%{"email" => "a@example.com", "primary" => false, "verified" => true}]
       )
@@ -105,9 +99,7 @@ defmodule You.IdentityProviders.GithubTest do
 
     test "surfaces a non-200 response from /user as an error" do
       plug = fn conn, _opts -> Plug.Conn.send_resp(conn, 401, "bad credentials") end
-      server = start_supervised!({Bandit, plug: plug, port: 45_944, ip: :loopback})
-      on_exit(fn -> Process.unlink(server) end)
-      Application.put_env(:you, :github_api_base_url, "http://localhost:45944")
+      Application.put_env(:you, :github_api_base_url, You.StubServer.start!(plug))
 
       assert {:error, reason} = Github.fetch_identity(@access_token)
       assert reason =~ "401"

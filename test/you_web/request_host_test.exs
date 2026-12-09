@@ -230,7 +230,6 @@ defmodule YouWeb.RequestHostTest do
     # request that started the flow carries a forged host.
     test "still completes with a forged request host", %{conn: conn} do
       test_pid = self()
-      port = 45_962
 
       plug = fn c, _opts ->
         send(test_pid, {:hit, c.request_path})
@@ -254,9 +253,7 @@ defmodule YouWeb.RequestHostTest do
         |> Plug.Conn.send_resp(200, body)
       end
 
-      server = start_supervised!({Bandit, plug: plug, port: port, ip: :loopback}, id: make_ref())
-      on_exit(fn -> Process.unlink(server) end)
-      base = "http://localhost:#{port}"
+      base = You.StubServer.start!(plug)
       Application.put_env(:you, :github_api_base_url, base)
       on_exit(fn -> Application.delete_env(:you, :github_api_base_url) end)
 

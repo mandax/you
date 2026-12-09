@@ -174,11 +174,7 @@ defmodule You.IdentityProvidersTest do
         |> Plug.Conn.send_resp(200, body)
       end
 
-      port = 45_930
-      server = start_supervised!({Bandit, plug: plug, port: port, ip: :loopback})
-      on_exit(fn -> Process.unlink(server) end)
-
-      %{issuer: "http://localhost:#{port}"}
+      %{issuer: You.StubServer.start!(plug)}
     end
 
     test "parses the discovery document into provider attrs", %{issuer: issuer} do
@@ -194,13 +190,9 @@ defmodule You.IdentityProvidersTest do
     end
 
     test "surfaces non-200 responses as errors" do
-      port = 45_931
-
       plug = fn conn, _opts -> Plug.Conn.send_resp(conn, 404, "not found") end
-      server = start_supervised!({Bandit, plug: plug, port: port, ip: :loopback})
-      on_exit(fn -> Process.unlink(server) end)
 
-      assert {:error, _reason} = IdentityProviders.discover("http://localhost:#{port}")
+      assert {:error, _reason} = IdentityProviders.discover(You.StubServer.start!(plug))
     end
   end
 
