@@ -158,6 +158,18 @@ of them at once.
 
 ### Changed
 
+- **A `release` branch follows the newest published image.** The Docker
+  workflow moves it to the tagged commit after it pushes the image. A
+  platform that deploys on a push to a branch (for example a Coolify app
+  with auto-deploy) can follow it. See "Deploy each published image" in
+  `docs/ops/deploy.md`.
+- **`docker-compose.yml` takes the values of an existing deployment.**
+  `DATABASE_PATH`, `YOU_MODE`, `SECRET_KEY_BASE`, `JWT_SIGNING_KEY`,
+  `JWT_KEY_ID`, `ANALYTICS_SRC`, `ANALYTICS_DOMAIN`, `RELEASE_DISTRIBUTION`,
+  `RELEASE_NODE`, `RELEASE_COOKIE` and `ERL_EPMD_PORT` are now variables.
+  Each default is the value of the earlier file, so an install that does not
+  set them does not change.
+
 - **Registration and the other email inputs now refuse an address whose
   domain has an empty label** (a leading dot, a trailing dot, or two dots in
   a row, as in `a@b..c`). The IDNA library that the mailer uses since this

@@ -178,6 +178,24 @@ docker exec <container> bin/you eval \
   'You.Release.bootstrap_admin("admin@example.com", "your-password")'
 ```
 
+## Deploy each published image
+
+The Docker workflow moves the `release` branch to the commit of each image
+that it publishes (pre-release tags excepted). A platform that deploys on a
+push to a branch can follow `release`. It then deploys each new image after
+it is published, with the `docker-compose.yml` of the same commit.
+
+For a Coolify app:
+
+1. Make a Docker Compose app from this repository, branch `release`,
+   compose file `/docker-compose.yml`.
+2. Set the values of your deployment as Coolify environment variables, not
+   in the file.
+3. Turn on auto-deploy, and add the repository webhook that Coolify gives.
+
+Read `CHANGELOG.md` before each release reaches `release`: an auto-deploy
+does not stop for a "Requires your attention" item.
+
 ## Runbook
 
 ### Start
