@@ -9,7 +9,7 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
-## Unreleased
+## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
 ### Requires your attention
 
@@ -86,11 +86,11 @@ of them at once.
   - **How exposed, corrected**: on `main`, this path has been unreachable
     since 0.3.0 for an unrelated reason — the crash fixed below runs first
     and aborts the request before an authorization code is ever minted, so
-    no redirect and no leak actually occurred on 0.3.0 through 0.4.1.
+    no redirect and no leak actually occurred on 0.3.0 through 0.4.0.
     **0.2.1 and earlier are the versions where this was live and
     exploitable**; if you're running one of those, rotate every app's
     `client_secret` and invalidate existing sessions/refresh tokens.
-    0.3.0–0.4.1 need this fix (defense in depth: #165 remains open
+    0.3.0–0.4.0 need this fix (defense in depth: #165 remains open
     regardless) but were not reachable via this path.
   - **Fix**: route the reset controller's completion through the same
     `safe_callback_url/1` and `redirect_with_code/4` the login path already
@@ -109,9 +109,8 @@ of them at once.
   updated to match. Every real password reset has 500'd on the final step:
   `update_user_password` had already run, so the password *did* change, but
   the user never saw success and never reached wherever they should have
-  landed next. This is also why #140 above was unreachable on 0.3.0–0.4.1:
+  landed next. This is also why #140 above was unreachable on 0.3.0–0.4.0:
   the crash happens before an authorization code is ever minted.
-||||||| parent of 127bca2 (fix(rate-limit): trust X-Forwarded-For only as far as TRUSTED_PROXY_HOPS says)
 
 - **Rate limits keyed on `X-Forwarded-For` are now bypassable only up to a
   hop count you set (#141).** `YouWeb.Plugs.RateLimit` used to trust
@@ -140,8 +139,8 @@ of them at once.
   docs/ops/docker.md, and docs/quickstart.md.
 
 - **`APP_HOSTNAME_TEMPLATE` (#121) reached `docker-compose.yml`'s allowlist
-  (#163), shipped in 0.4.1 without a changelog entry of its own.** Anyone
-  who set it in `.env` before this and ran `docker compose up` got no
+  (#163).** Anyone
+  who set it in `.env` on an unreleased build and ran `docker compose up` got no
   per-app hostnames and no error explaining why — the variable was
   documented but never added to the compose file's `environment:` block,
   which silently drops anything absent from it. Fixed; no action needed
@@ -155,45 +154,6 @@ of them at once.
   `release-assets.githubusercontent.com`. Allow both hosts. Keep
   `registry.npmjs.org`: the esbuild binary still comes from there. No action
   is needed for the published image.
-
-### Changed
-
-- **A `release` branch follows the newest published image.** The Docker
-  workflow moves it to the tagged commit after it pushes the image. A
-  platform that deploys on a push to a branch (for example a Coolify app
-  with auto-deploy) can follow it. See "Deploy each published image" in
-  `docs/ops/deploy.md`.
-- **`docker-compose.yml` takes the values of an existing deployment.**
-  `DATABASE_PATH`, `YOU_MODE`, `SECRET_KEY_BASE`, `JWT_SIGNING_KEY`,
-  `JWT_KEY_ID`, `ANALYTICS_SRC`, `ANALYTICS_DOMAIN`, `RELEASE_DISTRIBUTION`,
-  `RELEASE_NODE`, `RELEASE_COOKIE` and `ERL_EPMD_PORT` are now variables.
-  Each default is the value of the earlier file, so an install that does not
-  set them does not change.
-
-- **Registration and the other email inputs now refuse an address whose
-  domain has an empty label** (a leading dot, a trailing dot, or two dots in
-  a row, as in `a@b..c`). The IDNA library that the mailer uses since this
-  release stops on such a domain, so a registration or a password reset with
-  one gave a 500 on an instance that sends mail over SMTP. The same rule
-  applies to invitations, SCIM, the API, the change-email form and the
-  first-admin task. An existing account with such an address keeps it, but
-  mail to it still fails. The user can change the address in the account
-  settings, or a SCIM client can replace it.
-
-- **The CSS build no longer uses Node.** The `tailwind` hex package now runs
-  the standalone Tailwind CLI, as the `esbuild` package already does for the
-  JavaScript. `package.json`, `package-lock.json` and the `nodejs`/`npm`
-  packages of the Docker build stage are gone. The version is now pinned in
-  `config/config.exs` at 4.3.5, the version that the published image already
-  used: the Docker build ran `npm install` without the lockfile, so it took
-  the newest 4.x and not the 4.3.0 of `package-lock.json`. The CSS in the
-  image is byte-for-byte the same. The Docker build now checks the SHA-256
-  of the downloaded Tailwind binary against `config/tailwind.sha256`, and
-  stops when it does not match.
-
-## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
-
-### Requires your attention
 
 - **Per-app hostnames (#121, #123): off by default, and a two-step turn-on
   split across the Operator and the Admin.** Apps can now be served on their
@@ -411,6 +371,41 @@ of them at once.
   a hostname that merely 302s toward this instance's real discovery
   document (a parked domain, a catch-all vhost) reports as traffic reaching
   something else rather than a false "reachable".
+
+### Changed
+
+- **A `release` branch follows the newest published image.** The Docker
+  workflow moves it to the tagged commit after it pushes the image. A
+  platform that deploys on a push to a branch (for example a Coolify app
+  with auto-deploy) can follow it. See "Deploy each published image" in
+  `docs/ops/deploy.md`.
+- **`docker-compose.yml` takes the values of an existing deployment.**
+  `DATABASE_PATH`, `YOU_MODE`, `SECRET_KEY_BASE`, `JWT_SIGNING_KEY`,
+  `JWT_KEY_ID`, `ANALYTICS_SRC`, `ANALYTICS_DOMAIN`, `RELEASE_DISTRIBUTION`,
+  `RELEASE_NODE`, `RELEASE_COOKIE` and `ERL_EPMD_PORT` are now variables.
+  Each default is the value of the earlier file, so an install that does not
+  set them does not change.
+
+- **Registration and the other email inputs now refuse an address whose
+  domain has an empty label** (a leading dot, a trailing dot, or two dots in
+  a row, as in `a@b..c`). The IDNA library that the mailer uses since this
+  release stops on such a domain, so a registration or a password reset with
+  one gave a 500 on an instance that sends mail over SMTP. The same rule
+  applies to invitations, SCIM, the API, the change-email form and the
+  first-admin task. An existing account with such an address keeps it, but
+  mail to it still fails. The user can change the address in the account
+  settings, or a SCIM client can replace it.
+
+- **The CSS build no longer uses Node.** The `tailwind` hex package now runs
+  the standalone Tailwind CLI, as the `esbuild` package already does for the
+  JavaScript. `package.json`, `package-lock.json` and the `nodejs`/`npm`
+  packages of the Docker build stage are gone. The version is now pinned in
+  `config/config.exs` at 4.3.5, the version that the published image already
+  used: the Docker build ran `npm install` without the lockfile, so it took
+  the newest 4.x and not the 4.3.0 of `package-lock.json`. The CSS in the
+  image is byte-for-byte the same. The Docker build now checks the SHA-256
+  of the downloaded Tailwind binary against `config/tailwind.sha256`, and
+  stops when it does not match.
 
 ## 0.4.0 — Per-app context, invitations, guests, and auth hardening
 
