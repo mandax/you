@@ -57,7 +57,7 @@ defmodule You.Admin do
   Returns `{:ok, app, client_secret | nil}` or `{:error, changeset}`.
   """
   def create_app(attrs) do
-    changeset = App.changeset(%App{}, attrs)
+    changeset = %App{} |> App.changeset(attrs) |> validate_loopback_owner()
     secret = unless App.native?(Ecto.Changeset.apply_changes(changeset)), do: new_secret()
 
     changeset
@@ -423,6 +423,7 @@ defmodule You.Admin do
     result =
       app
       |> App.changeset(attrs)
+      |> validate_loopback_owner()
       |> Repo.update()
 
     # Only on success: a rejected changeset that still emitted would put a
@@ -543,6 +544,51 @@ defmodule You.Admin do
       app -> {:ok, app}
     end
   end
+
+  # A web callback on a loopback IP and a native callback with the same
+  # loopback form would match the same redirects: the exact web match would
+  # take the flows of the native app on one port. One loopback form belongs
+  # to one app, so the second app gets an error on `callback_url`.
+  defp validate_loopback_owner(%Ecto.Changeset{valid?: true} = changeset) do
+    app = Ecto.Changeset.apply_changes(changeset)
+
+    if loopback_owner(app) do
+      Ecto.Changeset.add_error(
+        changeset,
+        :callback_url,
+        "has the same loopback address as the callback of another app"
+      )
+    else
+      changeset
+    end
+  end
+
+  defp validate_loopback_owner(changeset), do: changeset
+
+  defp loopback_owner(%App{callback_url: url} = app) when is_binary(url) do
+    with {:ok, form} <- App.loopback_form(url) do
+      others =
+        if app.id, do: from(a in App, where: a.id != ^app.id), else: from(a in App)
+
+      if App.native?(app) do
+        from(a in others,
+          where:
+            a.application_type == :web and
+              (like(a.callback_url, "http://127.0.0.1%") or like(a.callback_url, "http://[::1]%"))
+        )
+        |> Repo.all()
+        |> Enum.any?(&(App.loopback_form(&1.callback_url) == {:ok, form}))
+      else
+        Repo.exists?(
+          from(a in others, where: a.application_type == :native and a.callback_url == ^form)
+        )
+      end
+    else
+      :error -> false
+    end
+  end
+
+  defp loopback_owner(_app), do: false
 
   # RFC 8252 section 7.3: only a `native` app matches a loopback redirect on
   # any port. A `web` app keeps the exact match above.

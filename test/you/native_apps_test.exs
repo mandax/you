@@ -65,6 +65,63 @@ defmodule You.NativeAppsTest do
     assert {:ok, %{id: ^id}} = Admin.lookup_app_by_callback("http://[::1]:4100/")
   end
 
+  describe "a loopback callback of a web app and of a native app" do
+    test "a web app cannot take a callback with the loopback form of a native app" do
+      {:ok, _native, nil} =
+        Admin.create_app(%{
+          slug: "loop-cli",
+          name: "Loop CLI",
+          callback_url: "http://127.0.0.1/loop",
+          application_type: "native"
+        })
+
+      assert {:error, changeset} =
+               Admin.create_app(%{
+                 slug: "loop-web",
+                 name: "Loop Web",
+                 callback_url: "http://127.0.0.1:8080/loop"
+               })
+
+      assert %{callback_url: [_]} = errors_on(changeset)
+    end
+
+    test "a native app cannot take the loopback form of a web callback" do
+      {:ok, web, _secret} =
+        Admin.create_app(%{
+          slug: "loop-web",
+          name: "Loop Web",
+          callback_url: "http://[::1]:8080/loop"
+        })
+
+      assert {:error, changeset} =
+               Admin.create_app(%{
+                 slug: "loop-cli",
+                 name: "Loop CLI",
+                 callback_url: "http://127.0.0.1/loop",
+                 application_type: "native"
+               })
+
+      assert %{callback_url: [_]} = errors_on(changeset)
+
+      {:ok, other, nil} =
+        Admin.create_app(%{
+          slug: "other-cli",
+          name: "Other CLI",
+          callback_url: "http://127.0.0.1/other",
+          application_type: "native"
+        })
+
+      assert {:error, _changeset} =
+               Admin.update_app(web, %{callback_url: "http://127.0.0.1:9/other"})
+
+      assert {:error, _changeset} =
+               Admin.update_app(other, %{
+                 application_type: "native",
+                 callback_url: "http://127.0.0.1/loop"
+               })
+    end
+  end
+
   describe "update_app/2" do
     test "a web app that becomes native loses its client secret" do
       {:ok, app, secret} =
