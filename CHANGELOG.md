@@ -71,8 +71,8 @@ of them at once.
   the headless grants) record how the client authenticates: public for a
   native app, confidential for any other app. A native app can refresh and
   revoke them with its `client_id`. The in-process code exchange records
-  how the code was redeemed: public with a PKCE verifier, confidential
-  without one. A token that records nothing is never public, and each
+  public for a native app and confidential for any other app: the trusted
+  in-process caller acts as the confidential client. A token that records nothing is never public, and each
   rotation records the client that the check allowed.
 - A `null` or empty `application_type` in the API or a bundle is the
   default (`web` for a new app, no change for an existing app). Before, a new app with

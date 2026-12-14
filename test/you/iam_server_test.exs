@@ -107,17 +107,25 @@ defmodule You.IAMServerTest do
       %{native: native, web: web, secret: secret, user: AccountsFixtures.user_fixture()}
     end
 
-    test "an in-process exchange records how the code was redeemed", %{web: web, user: user} do
+    test "an in-process exchange records client_auth from the app type, not the verifier", %{
+      native: native,
+      web: web
+    } do
       verifier = "a-verifier-of-enough-length-for-pkce-#{System.unique_integer([:positive])}"
       challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
-      {:ok, pkce_code} = Accounts.generate_auth_code(user, ["email"], challenge, web.slug)
-      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, web.slug)
 
-      {:ok, _} = GenServer.call(You.IAM.Server, {:exchange_code, pkce_code, verifier})
-      {:ok, _} = GenServer.call(You.IAM.Server, {:exchange_code, code})
+      exchange = fn app, challenge, verifier ->
+        user = AccountsFixtures.user_fixture()
+        {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+        {:ok, _} = GenServer.call(You.IAM.Server, {:exchange_code, code, verifier})
+        [meta] = refresh_metas(user)
+        meta["client_auth"]
+      end
 
-      assert refresh_metas(user) |> Enum.map(& &1["client_auth"]) |> Enum.sort() ==
-               ["confidential", "public"]
+      assert exchange.(web, challenge, verifier) == "confidential"
+      assert exchange.(web, nil, "a junk verifier") == "confidential"
+      assert exchange.(native, nil, nil) == "public"
+      assert exchange.(native, challenge, verifier) == "public"
     end
 
     test "the code of a native app gives a public refresh token", %{native: native, user: user} do

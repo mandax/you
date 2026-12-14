@@ -230,10 +230,7 @@ defmodule You.IAM.Server do
                user,
                scopes,
                app_slug,
-               # The in-process caller sends no secret: a verifier makes the
-               # exchange public, as at the token endpoint. With no verifier
-               # the trusted caller counts as the confidential client.
-               You.OIDC.exchange_client_auth(is_nil(code_verifier))
+               exchange_client_auth(app_slug)
              ),
              app_slug
            )}
@@ -483,6 +480,19 @@ defmodule You.IAM.Server do
           {:error, reason}
       end
     end)
+  end
+
+  # The client_auth of a refresh token from the in-process exchange comes
+  # from the app type, never from the verifier: a native app has no secret
+  # and records :public. For any other app the trusted in-process caller
+  # acts as the confidential client.
+  defp exchange_client_auth(nil), do: nil
+
+  defp exchange_client_auth(app_slug) do
+    case You.Admin.get_app_by_slug(app_slug) do
+      %App{application_type: :native} -> :public
+      _app -> :confidential
+    end
   end
 
   # Verifies the app slug + secret AND that the app is trusted first-party.
