@@ -378,4 +378,5 @@ JWT (see `You.IAM.Claims`). Defaults to `email`.
 | `roles` | `email`, `role`: the user's role in the app the token was issued for (per-app assignment, `"user"` when unassigned). First-party tokens without an app fall back to the account's admin flag |
 
 Every token also carries `sub` (user id), `app` (`"you"`), `jti`, `iat`, and
-`exp` regardless of scope.
+`exp` regardless of scope. A token issued for an app also carries
+`client_id`: the app slug (RFC 9068).
