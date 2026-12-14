@@ -223,8 +223,10 @@ defmodule YouWeb.OAuthFlow do
   end
 
   # Adds `params` to the query of `callback_url` (RFC 6749 section 3.1.2:
-  # the query of the client stays). The order and the repeated keys of the
-  # registered query stay. You removes only the keys that it sets itself.
+  # the query of the client stays). You does not decode the registered query:
+  # each pair stays as it is, in its order, and a bad percent-encoding cannot
+  # crash the redirect. You removes only the pairs with a key that it sets
+  # itself.
   @flow_keys ["code", "state", "error", "error_description"]
 
   defp with_params(callback_url, params) do
@@ -232,10 +234,12 @@ defmodule YouWeb.OAuthFlow do
 
     registered =
       (uri.query || "")
-      |> URI.query_decoder()
-      |> Enum.reject(fn {key, _value} -> key in @flow_keys end)
+      |> String.split("&", trim: true)
+      |> Enum.reject(fn pair ->
+        pair |> String.split("=", parts: 2) |> hd() |> Kernel.in(@flow_keys)
+      end)
 
-    query = URI.encode_query(registered ++ params)
+    query = Enum.join(registered ++ [URI.encode_query(params)], "&")
     URI.to_string(%{uri | query: query})
   end
 

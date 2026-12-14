@@ -111,6 +111,20 @@ defmodule YouWeb.OAuthFlowTest do
     assert URI.parse(location).query == "b=2&a=1&a=3&error=access_denied&state=s9"
   end
 
+  test "a redirect keeps a raw callback query as it is, also a bad percent-encoding", %{
+    conn: conn
+  } do
+    callback = "https://app.example.com/raw?x=%zz&y=a+b&code=old"
+
+    location =
+      conn
+      |> init_test_session(%{})
+      |> OAuthFlow.redirect_with_error(callback, "access_denied", nil, nil)
+      |> redirected_to()
+
+    assert URI.parse(location).query == "x=%zz&y=a+b&error=access_denied"
+  end
+
   defp assert_query(location, expected, present) do
     uri = URI.parse(location)
     assert "#{uri.scheme}://#{uri.host}#{uri.path}" == "https://app.example.com/cb"
