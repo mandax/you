@@ -42,8 +42,11 @@ of them at once.
   with neither claim, or a refresh token with no app, from before this
   release). The answer stays 200 in all cases.
 - **The refresh grant needs the client of a bound refresh token.** A refresh
-  token with an app now goes only to that app: a web app sends its client
-  secret, a native app sends its `client_id`. Before, a request with no
+  token with an app now goes only to that app. The token records how the
+  client authenticated at the code exchange (OAuth 2.1): after an exchange
+  with the client secret, a refresh needs the secret; after a public
+  exchange (PKCE with no secret, or a native app), the `client_id` is
+  enough. Before, a request with no
   client, or with the `client_id` of a web app and no secret, got new
   tokens. A refused request leaves the refresh token valid for its own app.
   A refresh token with no app works as before. Check that each app sends
@@ -53,6 +56,12 @@ of them at once.
   (RFC 6749 section 2.3.1). A native app then takes the public path. A web
   app still gets `invalid_client`. `/oauth/revoke` now also accepts HTTP
   Basic credentials.
+- The device-code grant reads the client from HTTP Basic or the body, the
+  same as the other grants. An unknown client, a web app, or a request with
+  a secret gets `invalid_client` (401) before the poll.
+- A request to the sign-up or reset page with a new `callback_url` starts a
+  clean flow: the `code_challenge` and the `state` of an earlier flow in the
+  session no longer stay.
 - An authorization request for a native app with no PKCE challenge now ends
   at the start, on each entry point (login, magic link, registration,
   password reset, social login), with `invalid_request` to the callback.
@@ -64,7 +73,7 @@ of them at once.
   could redeem it.
 - A callback URL with a query got a second `?` in the code and error
   redirects. You now adds `code`, `state` and `error` to the query of the
-  callback.
+  callback, and keeps the order and the repeated keys of that query.
 - The sign-up and password-reset emails now carry the `code_challenge` and
   the `state` of the app flow, the same as the magic link. Before, a link
   that the user opened in another browser lost them.
