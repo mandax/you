@@ -121,7 +121,10 @@ refresh token belongs to the app that got it, and only that app can use it:
   for its own app.
 
 A refresh token from before this release names no app. Only a client that
-proves its secret can refresh it.
+proves its secret can refresh it, and the new token then belongs to that
+app: no other app can use the chain. The in-process refresh of
+`You.IAM.Server` (section 2) is the exception: it still rotates such a
+token, because its trusted caller acts as the confidential client.
 
 ### 1.4 Verifying the JWT locally, with no call to You
 

@@ -15,8 +15,11 @@ of them at once.
 
 - **A refresh token with no app needs the client secret.** A refresh token
   from before refresh tokens named their app refreshes only for a client
-  that sends its `client_secret`. A refresh with no client, or with a
-  `client_id` alone, gets `invalid_grant`, and the user signs in again.
+  that sends its `client_secret`, and the new token then belongs to that
+  app. A refresh with no client, or with a `client_id` alone, gets
+  `invalid_grant`, and the user signs in again. The in-process refresh of
+  `You.IAM.Server` still rotates such a token: its trusted caller acts as
+  the confidential client.
 
 - **A public code exchange must send `client_id`.** An SPA or a mobile app
   that exchanges its code with the PKCE `code_verifier` and no secret must
@@ -47,7 +50,8 @@ of them at once.
   no secret. A native app revokes its refresh tokens and JWTs. A web app
   with no secret revokes only the refresh tokens of its public exchanges:
   never a refresh token that needs the secret, and never a JWT. A
-  `client_id` is public, the same as in OAuth. `/oauth/revoke` now also
+  `client_id` with no secret that names no app gets 200 and revokes
+  nothing. A `client_id` is public, the same as in OAuth. `/oauth/revoke` now also
   revokes refresh tokens.
   The discovery document lists `revocation_endpoint_auth_methods_supported`.
 
@@ -73,20 +77,21 @@ of them at once.
   console, the mix task, the release task and the API.
 - The refresh tokens of `You.IAM.Server` (the in-process code exchange and
   the headless grants) record how the client authenticates: public for a
-  native app, confidential for any other app. A native app can refresh and
-  revoke them with its `client_id`. The in-process code exchange records
-  public for a native app and confidential for any other app: the trusted
-  in-process caller acts as the confidential client. A token that records nothing is never public, and each
-  rotation records the client that the check allowed.
+  native app, confidential for any other app, because the trusted
+  in-process caller acts as the confidential client. A native app can
+  refresh and revoke them with its `client_id`. A token that records
+  nothing is never public, and each rotation records the client that the
+  check allowed.
 - A `null` or empty `application_type` in the API or a bundle is the
   default (`web` for a new app, no change for an existing app). Before, a new app with
   `null` failed with a database error.
 - A code exchange with the `client_id` of another app gets `invalid_grant`,
   and the code stays valid for its own app. Before, the wrong client used
   up the code.
-- A refresh token with no app (from before this release) gets the claims of
-  an app (`aud`, `client_id`, roles) only when the client proves its secret.
-  With a `client_id` alone, the new tokens name no app.
+- A refresh token with no app (from before this release) belongs to the
+  first client that refreshes it with its secret: the new tokens carry the
+  claims of that app (`aud`, `client_id`, roles), and no other app can use
+  the chain.
 - `POST /oauth/device_authorization` reads the client from HTTP Basic too,
   the same as the token endpoint.
 - A public refresh token records the application type of its app. After an
