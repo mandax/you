@@ -57,12 +57,12 @@ defmodule You.Admin do
   Returns `{:ok, app, client_secret | nil}` or `{:error, changeset}`.
   """
   def create_app(attrs) do
-    changeset = %App{} |> App.changeset(attrs) |> validate_loopback_owner()
+    changeset = App.changeset(%App{}, attrs)
     secret = unless App.native?(Ecto.Changeset.apply_changes(changeset)), do: new_secret()
 
     changeset
     |> put_secret_hash(secret)
-    |> Repo.insert()
+    |> save_app(&Repo.insert/1)
     |> case do
       {:ok, app} ->
         You.Mode.invalidate_app_cache()
@@ -424,8 +424,7 @@ defmodule You.Admin do
       app
       |> App.changeset(attrs)
       |> refuse_web_without_secret(app)
-      |> validate_loopback_owner()
-      |> Repo.update()
+      |> save_app(&Repo.update/1)
 
     # Only on success: a rejected changeset that still emitted would put a
     # change into the audit trail that never happened.
@@ -473,8 +472,7 @@ defmodule You.Admin do
     app
     |> App.changeset(Map.put(attrs, "application_type", "web"))
     |> put_secret_hash(secret)
-    |> validate_loopback_owner()
-    |> Repo.update()
+    |> save_app(&Repo.update/1)
     |> case do
       {:ok, app} ->
         You.Mode.invalidate_app_cache()
@@ -607,6 +605,19 @@ defmodule You.Admin do
   # loopback form would match the same redirects: the exact web match would
   # take the flows of the native app on one port. One loopback form belongs
   # to one app, so the second app gets an error on `callback_url`.
+  # Runs the check of validate_loopback_owner/1 and the write of the app in
+  # one transaction. The Repo uses `default_transaction_mode: :immediate`, so
+  # BEGIN takes the SQLite write lock: no other write can add a callback on
+  # the same loopback address between the check and the write. There is no
+  # rollback: a refused changeset writes nothing, and an inner rollback in
+  # the transaction of a bundle import would abort the whole import.
+  defp save_app(changeset, write) do
+    {:ok, result} =
+      Repo.transaction(fn -> changeset |> validate_loopback_owner() |> write.() end)
+
+    result
+  end
+
   defp validate_loopback_owner(%Ecto.Changeset{valid?: true} = changeset) do
     app = Ecto.Changeset.apply_changes(changeset)
 
