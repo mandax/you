@@ -36,10 +36,15 @@ defmodule YouWeb.NativeAppLoginTest do
     })
   end
 
-  test "redirects the code to the requested loopback port", %{conn: conn, user: user} do
+  test "redirects the code to the requested loopback port after consent", %{
+    conn: conn,
+    user: user
+  } do
     conn = log_in(conn, user, callback_url: @loopback, code_challenge: "challenge", state: "s1")
+    consent = conn |> get(redirected_to(conn, 302))
+    assert html_response(consent, 200) =~ ~s(id="authorize_form")
 
-    assert redirected_to(conn, 302) =~
+    assert consent |> post(~p"/users/log-in/authorize", %{}) |> redirected_to(302) =~
              ~r"\Ahttp://127\.0\.0\.1:53682/oauth/callback\?code=.+&state=s1\z"
   end
 
