@@ -336,8 +336,9 @@ defmodule You.Config.Bundle do
     case Repo.get_by(App, slug: attrs["slug"]) do
       nil ->
         # A new web app gets a client secret that no one knows until an
-        # admin rotates it. A type that is not valid creates no app.
-        creates_secret? = bundle_type(attrs, "web") == "web"
+        # admin rotates it. Attributes that are not valid create no app.
+        creates_secret? =
+          bundle_type(attrs, "web") == "web" and App.changeset(%App{}, attrs).valid?
 
         %{
           action: :create,
@@ -350,7 +351,12 @@ defmodule You.Config.Bundle do
         }
 
       app ->
-        attrs = loopback_callback(attrs, app)
+        # A nil or empty type is no change, the same as in App.changeset/2.
+        attrs =
+          attrs
+          |> Map.reject(fn {key, value} -> key == "application_type" and value in [nil, ""] end)
+          |> loopback_callback(app)
+
         changed? = fields_changed?(attrs, app, @app_fields)
         first_party? = truthy?(Map.get(attrs, "first_party", app.first_party))
         deletes_secret? = deletes_secret?(attrs, app)
@@ -372,9 +378,7 @@ defmodule You.Config.Bundle do
   # (`App.loopback_form/1`). Thus the preview compares the bundle value in
   # that form too: the same callback on another port is no change.
   defp loopback_callback(%{"callback_url" => url} = attrs, app) when is_binary(url) do
-    type = to_string(Map.get(attrs, "application_type", app.application_type))
-
-    case {type, App.loopback_form(url)} do
+    case {bundle_type(attrs, to_string(app.application_type)), App.loopback_form(url)} do
       {"native", {:ok, form}} -> Map.put(attrs, "callback_url", form)
       _ -> attrs
     end

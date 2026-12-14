@@ -471,6 +471,40 @@ defmodule You.ConfigBundleTest do
       refute bad.creates_secret
     end
 
+    test "a new web app that is not valid gets no creates_secret" do
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "no-name", "callback_url" => "https://x.example.com/cb"}]
+      }
+
+      assert {:ok, %{apps: [diff]}} = Bundle.preview(payload)
+      refute diff.creates_secret
+    end
+
+    test "a native callback with an empty type stays in its loopback form" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "loop-cli",
+          name: "Loop CLI",
+          callback_url: "http://127.0.0.1/loop",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "loop-cli",
+            "name" => "Loop CLI",
+            "callback_url" => "http://127.0.0.1:9000/loop",
+            "application_type" => ""
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
+    end
+
     test "a native app that becomes web gets a new secret on import" do
       {:ok, app, nil} =
         Admin.create_app(%{
