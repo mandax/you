@@ -113,7 +113,7 @@ A single-use, short-lived (5 min) opaque string exchanged for an App JWT. Genera
 _Avoid_: Auth token, one-time code, magic link
 
 **Device Authorization** (`device_authorizations` table):
-One request of the device authorization grant (RFC 8628). A **Native app** on a device with no browser asks for it and gets a `device_code` (only the app sees it) and a `user_code` (`XXXX-XXXX`, letters with no vowels). The user types the user code on `/device`, sees the app name, and approves or denies. The app polls the token endpoint with the device code until it gets the tokens (one time), `access_denied` or `expired_token`. Both codes are SHA-256 hashed at rest; a request lives 10 minutes.
+One request of the device authorization grant (RFC 8628). A **Native app** on a device with no browser asks for it and gets a `device_code` (only the app sees it) and a `user_code` (`XXXX-XXXX`, letters with no vowels). The user types the user code on `/device`, sees the app name, and approves or denies. The app polls the token endpoint with the device code until it gets the tokens (one time), `access_denied` or `expired_token`. You stores both codes only as SHA-256 hashes. A request lives 10 minutes, and the cleanup deletes it one hour after its expiry.
 _Avoid_: device login, device flow, pairing code
 
 **Login Flow** (`federated_login_flows` table):
