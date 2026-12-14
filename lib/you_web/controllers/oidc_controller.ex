@@ -298,9 +298,10 @@ defmodule YouWeb.OIDCController do
   A client revokes only its own tokens. The spec makes the response 200 for
   each authenticated client, also when the token is unknown, malformed,
   already revoked, or the token of another client. A `client_id` with no
-  secret that names no app also gets 200 and revokes nothing, so that the
-  answer does not tell which slugs exist. Only a wrong secret, or no
-  `client_id` at all, gets 401 `invalid_client`.
+  secret that names no app also gets 200 and revokes nothing (RFC 7009
+  section 2.2). A `client_id` is a public identifier, the same as in OAuth
+  (RFC 6749 section 2.2): other endpoints show which apps exist. Only a
+  wrong secret, or no `client_id` at all, gets 401 `invalid_client`.
   """
   def revoke(conn, params) do
     case revoking_client(conn, params) do
@@ -308,8 +309,8 @@ defmodule YouWeb.OIDCController do
         OIDC.revoke(params["token"], client_id, kind)
         json(conn, %{})
 
-      # The same answer as for a known client: a public caller proves
-      # nothing, so the answer must not tell which slugs exist.
+      # RFC 7009 section 2.2: an unknown client_id with no secret revokes
+      # nothing, and gets the 200 of an invalid token.
       :unknown_public_client ->
         json(conn, %{})
 
