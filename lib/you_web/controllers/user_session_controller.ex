@@ -7,23 +7,11 @@ defmodule YouWeb.UserSessionController do
   alias YouWeb.RequestURL
   alias YouWeb.UserAuth
 
-  def new(conn, %{"callback_url" => callback_url} = params) when is_binary(callback_url) do
-    if YouWeb.OAuthFlow.missing_pkce?(callback_url, params["code_challenge"]) do
-      YouWeb.OAuthFlow.redirect_with_error(
-        conn,
-        callback_url,
-        "invalid_request",
-        "A native app must send a PKCE code_challenge (S256).",
-        params["state"]
-      )
-    else
-      start_login(conn, params)
-    end
-  end
+  # Both actions replace the flow in the session with the request's own
+  # values, so only the request counts.
+  plug YouWeb.Plugs.RequirePkce, [session: false] when action in [:new, :confirm]
 
-  def new(conn, params), do: start_login(conn, params)
-
-  defp start_login(conn, params) do
+  def new(conn, params) do
     conn =
       if callback_url = params["callback_url"] do
         put_session(conn, :callback_url, callback_url)

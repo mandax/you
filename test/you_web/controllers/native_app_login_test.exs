@@ -50,14 +50,40 @@ defmodule YouWeb.NativeAppLoginTest do
     refute location =~ "code="
   end
 
-  test "a later login sends no code without a challenge", %{conn: conn, user: user} do
+  test "a login that ends without a challenge sends the error, not a code", %{
+    conn: conn,
+    user: user
+  } do
     conn =
       conn
-      |> init_test_session(%{callback_url: @loopback})
+      |> init_test_session(%{callback_url: @loopback, state: "s2"})
       |> post(~p"/users/log-in", %{
         "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
       })
 
-    refute redirected_to(conn, 302) =~ "127.0.0.1"
+    assert_pkce_error(redirected_to(conn, 302), "s2")
+  end
+
+  test "each entry point that takes a callback refuses it without a challenge", %{conn: conn} do
+    for path <- [
+          ~p"/users/register",
+          ~p"/users/reset-password",
+          ~p"/users/reset-password/some-token",
+          ~p"/users/log-in/some-token"
+        ] do
+      location =
+        conn
+        |> get(path, callback_url: @loopback, state: "s3")
+        |> redirected_to(302)
+
+      assert_pkce_error(location, "s3")
+    end
+  end
+
+  defp assert_pkce_error(location, state) do
+    assert %URI{host: "127.0.0.1", port: 53682, path: "/oauth/callback", query: query} =
+             URI.parse(location)
+
+    assert %{"error" => "invalid_request", "state" => ^state} = URI.decode_query(query)
   end
 end

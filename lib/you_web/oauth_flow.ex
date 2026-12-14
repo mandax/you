@@ -27,11 +27,14 @@ defmodule YouWeb.OAuthFlow do
   Set the flash before calling; this only handles the session + redirect.
   """
   def complete_login(conn, user, params \\ %{}) do
-    case safe_callback_url(conn) do
+    case flow_callback(conn) do
+      {:refuse, callback_url} ->
+        refuse_missing_pkce(conn, callback_url, get_session(conn, :state))
+
       nil ->
         UserAuth.log_in_user(conn, user, params)
 
-      callback_url ->
+      {:code, callback_url} ->
         record_consent_for_app(conn, user)
         # Capture the flow keys before create_user_session renews the session.
         scopes = get_session(conn, :scopes) || ["email"]
@@ -67,11 +70,14 @@ defmodule YouWeb.OAuthFlow do
   callback URL, which is the caller's cue to send the user back to log in.
   """
   def authorize_signed_in(conn, user) do
-    case safe_callback_url(conn) do
+    case flow_callback(conn) do
+      {:refuse, callback_url} ->
+        refuse_missing_pkce(conn, callback_url, get_session(conn, :state))
+
       nil ->
         {:error, :no_callback}
 
-      callback_url ->
+      {:code, callback_url} ->
         record_consent_for_app(conn, user)
         scopes = get_session(conn, :scopes) || ["email"]
         state = get_session(conn, :state)
@@ -106,9 +112,38 @@ defmodule YouWeb.OAuthFlow do
     end
   end
 
+  # Where the flow in the session ends: `{:code, url}` for a registered
+  # callback, `{:refuse, url}` for a native app without a PKCE challenge, or
+  # nil for a first-party login.
+  defp flow_callback(conn) do
+    callback_url = get_session(conn, :callback_url)
+
+    cond do
+      not is_binary(callback_url) -> nil
+      missing_pkce?(callback_url, get_session(conn, :code_challenge)) -> {:refuse, callback_url}
+      url = safe_callback_url(conn) -> {:code, url}
+      true -> nil
+    end
+  end
+
   @doc """
-  Whether a login for `callback_url` must stop at the start: the URL belongs
-  to a `native` app and the request carries no PKCE challenge.
+  Redirects to the callback of a `native` app with `invalid_request`, because
+  the flow carries no PKCE challenge. Clears the one-shot flow keys.
+  """
+  def refuse_missing_pkce(conn, callback_url, state) do
+    conn
+    |> clear_flow()
+    |> redirect_with_error(
+      callback_url,
+      "invalid_request",
+      "A native app must send a PKCE code_challenge (S256).",
+      state
+    )
+  end
+
+  @doc """
+  Whether a login for `callback_url` must stop: the URL belongs to a
+  `native` app and the flow carries no PKCE challenge.
   """
   def missing_pkce?(callback_url, code_challenge) do
     case You.Admin.lookup_app_by_callback(callback_url) do
@@ -178,10 +213,15 @@ defmodule YouWeb.OAuthFlow do
       end
 
     conn
+    |> clear_flow()
+    |> redirect(external: "#{callback_url}?#{query}")
+  end
+
+  defp clear_flow(conn) do
+    conn
     |> put_session(:callback_url, nil)
     |> put_session(:scopes, nil)
     |> put_session(:state, nil)
     |> put_session(:code_challenge, nil)
-    |> redirect(external: "#{callback_url}?#{query}")
   end
 end

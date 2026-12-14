@@ -1,6 +1,8 @@
 defmodule YouWeb.UserResetPasswordController do
   use YouWeb, :controller
 
+  plug YouWeb.Plugs.RequirePkce when action in [:new, :create, :edit, :update]
+
   alias You.Accounts
   alias YouWeb.RequestURL
 

@@ -1,6 +1,8 @@
 defmodule YouWeb.UserRegistrationController do
   use YouWeb, :controller
 
+  plug YouWeb.Plugs.RequirePkce when action in [:new, :create]
+
   alias You.Accounts
   alias You.Accounts.User
   alias YouWeb.RequestURL
