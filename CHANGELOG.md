@@ -32,6 +32,15 @@ of them at once.
 
 ### Changed
 
+- **A native app always shows the consent page.** A signed-in user no longer
+  skips consent for a `first_party` app when the app is `native`: any local
+  program can start a flow on its own loopback port (RFC 8252 section 8.6).
+- A refresh token with no app (from before this release) gets the claims of
+  an app (`aud`, `client_id`, roles) only when the client proves its secret.
+  With a `client_id` alone, the new tokens name no app.
+- `POST /oauth/device_authorization` reads the client from HTTP Basic too,
+  the same as the token endpoint.
+
 - Each JWT that You issues for an app now carries the RFC 9068 `client_id`
   claim with the app slug. `client_id` is now a reserved claim name: an app
   can no longer declare a custom claim with that name, and You drops one that
@@ -73,7 +82,8 @@ of them at once.
   could redeem it.
 - A callback URL with a query got a second `?` in the code and error
   redirects. You now adds `code`, `state` and `error` to the query of the
-  callback, and keeps the order and the repeated keys of that query.
+  callback, and keeps each pair of that query as it is (no decode, no
+  re-encode), so a bad percent-encoding in a callback causes no error.
 - The sign-up and password-reset emails now carry the `code_challenge` and
   the `state` of the app flow, the same as the magic link. Before, a link
   that the user opened in another browser lost them.
