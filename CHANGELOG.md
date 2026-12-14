@@ -38,14 +38,27 @@ of them at once.
   an app declared before.
 - `/oauth/revoke` revokes a token only when it was issued to the client that
   asks: the refresh token's app, or the JWT's `client_id` or `aud` claim. A
-  confidential client can still revoke a JWT with neither claim (a JWT issued
-  before this release). The answer stays 200 in all cases.
+  confidential client can still revoke a token that names no client (a JWT
+  with neither claim, or a refresh token with no app, from before this
+  release). The answer stays 200 in all cases.
+- **The refresh grant needs the client of a bound refresh token.** A refresh
+  token with an app now goes only to that app: a web app sends its client
+  secret, a native app sends its `client_id`. Before, a request with no
+  client, or with the `client_id` of a web app and no secret, got new
+  tokens. A refresh token with no app works as before. Check that each app
+  sends its credentials on the refresh request.
+- An authorization request for a native app with no PKCE challenge now ends
+  at the start, on each entry point (login, magic link, registration,
+  password reset, social login), with `invalid_request` to the callback.
 
 ### Fixed
 
 - The token endpoint bound the first refresh token of a code exchange to no
   app. A refreshed token then lost the per-app role, and another client
   could redeem it.
+- A callback URL with a query got a second `?` in the code and error
+  redirects. You now adds `code`, `state` and `error` to the query of the
+  callback.
 
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
