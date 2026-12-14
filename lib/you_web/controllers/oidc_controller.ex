@@ -144,7 +144,16 @@ defmodule YouWeb.OIDCController do
         exchange_auth_code(conn, code, verifier, client_id, false)
 
       :none when is_binary(verifier) ->
-        exchange_auth_code(conn, code, verifier, params["client_id"], false)
+        case params["client_id"] do
+          client_id when is_binary(client_id) ->
+            exchange_auth_code(conn, code, verifier, client_id, false)
+
+          _ ->
+            invalid_request(
+              conn,
+              "A public client must send client_id with the code_verifier (RFC 6749 section 4.1.3)."
+            )
+        end
 
       {:public, _client_id} ->
         exchange_failure(conn, :no_client_auth)
@@ -389,10 +398,7 @@ defmodule YouWeb.OIDCController do
     |> json(%{error: Atom.to_string(reason)})
   end
 
-  # A code exchange with PKCE and no client_id: the verifier proves the
-  # caller, so the code goes to it.
   defp issued_to?(nil, _client_id), do: true
-  defp issued_to?(_app_slug, nil), do: true
   defp issued_to?(app_slug, client_id), do: app_slug == client_id
 
   defp exchange_refresh_token(conn, refresh_token, client) do

@@ -59,7 +59,8 @@ Content-Type: application/json
 
 {
   "code": "ya29.xxx",
-  "code_verifier": "<the-raw-pkce-verifier>"
+  "code_verifier": "<the-raw-pkce-verifier>",
+  "client_id": "<your-app-slug>"
 }
 ```
 
@@ -82,9 +83,10 @@ Every code exchange must prove the caller is the client the code was issued
 to. There are two accepted proofs, and a request carrying neither is rejected
 with `401 {"error": "invalid_client"}`:
 
-- **Public clients** (SPA, mobile) send the PKCE `code_verifier`, as above. The
-  code must have been minted from an authorize request carrying a
-  `code_challenge`.
+- **Public clients** (SPA, mobile) send the PKCE `code_verifier` and their
+  `client_id`, as above (RFC 6749 section 4.1.3). The code must have been
+  minted from an authorize request carrying a `code_challenge`. A request
+  with a verifier and no `client_id` gets `400 {"error": "invalid_request"}`.
 - **Confidential clients** (server-side apps) send `client_id` +
   `client_secret`, either as HTTP Basic (RFC 6749 §2.3.1) or in the body:
 
@@ -104,8 +106,10 @@ The **refresh_token grant** is also supported: POST the `refresh_token` to
 `/oauth/token` to get a new access token with no action from the user. A
 refresh token belongs to the app that got it, and only that app can use it:
 
-- A web app sends its client credentials (HTTP Basic or the body).
-- A native app sends its `client_id` (section 1.6).
+- A client that exchanged its code with its client secret sends the secret
+  again (HTTP Basic or the body).
+- A client that exchanged its code with PKCE and no secret (a native app,
+  section 1.6, or a public web app such as an SPA) sends its `client_id`.
 - A request with no client, with another client, or with the `client_id` of a
   web app and no secret gets `invalid_grant`. The refresh token stays valid
   for its own app.

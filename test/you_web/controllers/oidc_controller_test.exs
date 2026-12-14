@@ -336,11 +336,32 @@ defmodule YouWeb.OIDCControllerTest do
       {verifier, challenge} = pkce_pair()
 
       {:ok, bad} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
-      resp = post(conn, ~p"/oauth/token", code: bad, code_verifier: "nope")
+      resp = post(conn, ~p"/oauth/token", code: bad, code_verifier: "nope", client_id: app.slug)
       assert %{"error" => "invalid_grant"} = json_response(resp, 400)
 
       {:ok, good} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
-      resp = post(conn, ~p"/oauth/token", code: good, code_verifier: verifier)
+
+      resp =
+        post(conn, ~p"/oauth/token", code: good, code_verifier: verifier, client_id: app.slug)
+
+      assert %{"access_token" => _} = json_response(resp, 200)
+    end
+
+    test "public client: an exchange with no client_id is invalid_request (RFC 6749 section 4.1.3)",
+         %{conn: conn, user: user, app: app} do
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      resp = post(conn, ~p"/oauth/token", code: code, code_verifier: verifier)
+
+      assert %{"error" => "invalid_request", "error_description" => description} =
+               json_response(resp, 400)
+
+      assert description =~ "client_id"
+
+      resp =
+        post(conn, ~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+
       assert %{"access_token" => _} = json_response(resp, 200)
     end
 
