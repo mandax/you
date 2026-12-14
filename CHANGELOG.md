@@ -9,6 +9,29 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## Unreleased
+
+### Added
+
+- **Native apps (RFC 8252).** An app can have the application type `native`:
+  a CLI or a desktop app. It is a public client with no client secret, PKCE
+  is required, and its loopback callback (`http://127.0.0.1/<path>`) matches
+  on any port. Choose the type in the console, the management API
+  (`application_type`) or a config bundle. Existing apps are `web` and do
+  not change. See `docs/integration.md`, section 1.6.
+- **Device authorization grant (RFC 8628)** for native apps:
+  `POST /oauth/device_authorization`, the `/device` verification page, and
+  the `urn:ietf:params:oauth:grant-type:device_code` grant on
+  `/oauth/token`. The discovery document names the endpoint and the grant.
+  Two new rate-limit keys, `device_authorization` and `device_verification`,
+  allow 10 requests a minute for each IP.
+
+### Fixed
+
+- The token endpoint bound the first refresh token of a code exchange to no
+  app. A refreshed token then lost the per-app role, and another client
+  could redeem it.
+
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
 ### Requires your attention

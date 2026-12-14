@@ -171,7 +171,13 @@ curl -X POST -H "Authorization: Bearer $API_TOKEN" \
 
 This is the only time the secret is shown, so store it now. Required fields:
 `slug`, `name`, `callback_url`. Optional: `launch_url`, `first_party`,
-`jwt_expiry_hours`, `code_expiry_minutes`, `custom_claims`.
+`application_type`, `jwt_expiry_hours`, `code_expiry_minutes`,
+`custom_claims`.
+
+`application_type` is `web` (the default) or `native`. A native app (a CLI or
+a desktop app) is a public client: it gets no secret (`client_secret` is
+`null`), and its `callback_url` must be a loopback URL such as
+`http://127.0.0.1/cb`. See [Native apps](integration.md#16-native-apps-clis-and-desktop-apps).
 
 ### Update an app
 

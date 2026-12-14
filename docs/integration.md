@@ -206,6 +206,96 @@ that check:
 For most requests, local verification plus short token lifetimes
 (`expires_in`) is enough; introspect only for high-value operations.
 
+### 1.6 Native apps: CLIs and desktop apps
+
+A CLI or a desktop app runs on the user's device and cannot keep a secret.
+Register it with the application type **Native app**. You then treats it as a
+public client (RFC 8252):
+
+- It has no client secret. PKCE (`S256`) is required: You sends no code to a
+  native app that started the flow without a `code_challenge`.
+- Its callback is a loopback URL, for example
+  `http://127.0.0.1/oauth/callback`. You stores it without the port.
+- It can use the device authorization grant (RFC 8628) on a machine with no
+  browser.
+
+Pick a path that no other native app on the instance uses: the port does not
+count, so two native apps cannot share one loopback path.
+
+#### Login with a browser on the same machine (loopback)
+
+1. Open a listener on a free port of `127.0.0.1` (or `[::1]`).
+2. Open the browser on `/users/log-in`, with your loopback URL and that port
+   as `callback_url`, a PKCE challenge and a `state`:
+
+   ```
+   GET /users/log-in
+     ?callback_url=http://127.0.0.1:53682/oauth/callback
+     &scope=email roles
+     &state=<random>
+     &code_challenge=<base64url(sha256(code_verifier))>
+     &code_challenge_method=S256
+   ```
+
+3. You redirects the browser to
+   `http://127.0.0.1:53682/oauth/callback?code=…&state=…`. Check the `state`.
+4. Exchange the code with the verifier and your `client_id`, without a secret:
+
+   ```sh
+   curl -X POST https://you.example.com/oauth/token \
+     -d grant_type=authorization_code -d code=<code> \
+     -d code_verifier=<verifier> -d client_id=example-cli
+   ```
+
+You accepts the loopback callback on any port, on `127.0.0.1` or `[::1]`. The
+scheme, the path and the query must match the registered URL. You does not
+accept `localhost`, because a resolver can send it off the machine
+(RFC 8252, section 8.3).
+
+#### Login on a machine with no browser (device grant)
+
+1. Ask for a device code:
+
+   ```sh
+   curl -X POST https://you.example.com/oauth/device_authorization \
+     -d client_id=example-cli -d "scope=email roles"
+   ```
+
+   ```json
+   {
+     "device_code": "…",
+     "user_code": "BCDF-GHJK",
+     "verification_uri": "https://you.example.com/device",
+     "verification_uri_complete": "https://you.example.com/device?user_code=BCDF-GHJK",
+     "expires_in": 600,
+     "interval": 10
+   }
+   ```
+
+2. Show the `user_code` and the `verification_uri` to the user. The user
+   opens the URL on any device, signs in, checks the app name, and approves.
+3. Poll the token endpoint each `interval` seconds:
+
+   ```sh
+   curl -X POST https://you.example.com/oauth/token \
+     -d grant_type=urn:ietf:params:oauth:grant-type:device_code \
+     -d device_code=<device_code> -d client_id=example-cli
+   ```
+
+| Answer | What to do |
+| -- | -- |
+| `authorization_pending` (400) | Poll again after `interval` seconds. |
+| `slow_down` (400) | Add 5 seconds to the interval, then poll again. |
+| `access_denied` (400) | Stop. The user denied the request. |
+| `expired_token` (400) | Stop. Start a new request. |
+| Token set (200) | Done. The device code no longer works. |
+
+The interval starts at 10 seconds, not the 5 seconds of the RFC default: the
+token endpoint has a per-IP rate limit of 10 requests a minute for all grants.
+
+Refresh the tokens with the `refresh_token` grant and your `client_id`, also
+without a secret.
+
 ---
 
 ## 2. Erlang distribution (expert option, trusted BEAM nodes only)
