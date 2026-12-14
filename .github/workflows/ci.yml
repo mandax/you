@@ -17,7 +17,7 @@ jobs:
         partition: [1, 2, 3, 4]
     env:
       MIX_ENV: test
-      # Each partition runs a quarter of the test files on its own database
+      # Each partition runs its share of the test files on its own database
       # file (config/test.exs).
       MIX_TEST_PARTITION: ${{ matrix.partition }}
     steps:
@@ -28,7 +28,8 @@ jobs:
           elixir-version: "1.19.5"
           otp-version: "29.0.1"
 
-      - uses: actions/cache@v4
+      - id: mix-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             deps
@@ -40,7 +41,17 @@ jobs:
 
       - run: mix compile --warnings-as-errors
 
+      # Only one partition saves the cache, so that the four jobs do not
+      # race for the same key.
+      - if: matrix.partition == 1 && steps.mix-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            deps
+            _build
+          key: ${{ runner.os }}-mix-${{ hashFiles('mix.lock') }}
+
       - if: matrix.partition == 1
         run: mix format --check-formatted
 
-      - run: mix test --partitions 4
+      - run: mix test --partitions ${{ strategy.job-total }}
