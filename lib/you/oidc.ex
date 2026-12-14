@@ -36,7 +36,7 @@ defmodule You.OIDC do
     jwt_expiry = You.Admin.jwt_expiry_seconds(app_slug)
     {:ok, access_token} = JWT.sign(Claims.build_scoped_claims(user, scopes, app_slug), jwt_expiry)
     {:ok, id_token} = id_token(user, scopes, app_slug)
-    refresh_token = refresh_token || Accounts.create_refresh_token(user, scopes)
+    refresh_token = refresh_token || Accounts.create_refresh_token(user, scopes, app_slug)
 
     %{
       access_token: access_token,

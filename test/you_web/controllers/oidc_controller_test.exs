@@ -419,6 +419,24 @@ defmodule YouWeb.OIDCControllerTest do
       assert %{"error" => "invalid_client"} = json_response(conn, 401)
     end
 
+    test "a refresh token from the code exchange stays bound to its app", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+      {other, other_secret} = app_fixture()
+
+      conn =
+        post(conn, ~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: first["refresh_token"],
+          client_id: other.slug,
+          client_secret: other_secret
+        )
+
+      assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
     test "a refresh token bound to app A is refused to app B", %{conn: conn, user: user} do
       {app, secret} = app_fixture()
       refresh_token = Accounts.create_refresh_token(user, ["email"], "some-other-app")
