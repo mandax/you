@@ -95,9 +95,12 @@ defmodule You.Config.Bundle do
     with :ok <- validate_payload(payload) do
       result =
         Repo.transaction(fn ->
+          {apps, rotate_secrets} = apply_apps(payload["apps"] || [])
+
           %{
             settings: apply_settings(payload["settings"] || %{}),
-            apps: apply_apps(payload["apps"] || []),
+            apps: apps,
+            rotate_secrets: rotate_secrets,
             identity_providers: apply_providers(payload["identity_providers"] || []),
             webhook_endpoints: apply_endpoints(payload["webhook_endpoints"] || []),
             email_templates: apply_email_templates(payload["email_templates"] || [])
@@ -227,26 +230,34 @@ defmodule You.Config.Bundle do
     known[key]
   end
 
+  # Returns the count of the apps that the import applied, and the slugs of
+  # the apps that got a new client secret: a new web app, or a native app
+  # that becomes web. The bundle carries no secret, so no one knows the new
+  # one, and the admin must rotate it after the import.
   defp apply_apps(apps) do
-    Enum.count(apps, fn attrs ->
-      case Repo.get_by(App, slug: attrs["slug"]) do
-        nil -> match?({:ok, _, _}, You.Admin.create_app(attrs))
-        app -> apply_app_update(app, attrs)
-      end
-    end)
+    results =
+      Enum.map(apps, fn attrs ->
+        case Repo.get_by(App, slug: attrs["slug"]) do
+          nil -> You.Admin.create_app(attrs)
+          app -> apply_app_update(app, attrs)
+        end
+      end)
+
+    applied = Enum.count(results, &match?({:ok, _app, _secret}, &1))
+    rotate = for {:ok, app, secret} when is_binary(secret) <- results, do: app.slug
+    {applied, rotate}
   end
 
-  # A native app that becomes web gets a new secret, the same as a web app
-  # that the bundle creates: the bundle carries no secret, so the admin
-  # rotates it after the import.
   defp apply_app_update(
          %App{application_type: :native} = app,
          %{"application_type" => type} = attrs
        )
        when type in ["web", :web],
-       do: match?({:ok, _, _}, You.Admin.convert_to_web_app(app, attrs))
+       do: You.Admin.convert_to_web_app(app, attrs)
 
-  defp apply_app_update(app, attrs), do: match?({:ok, _}, You.Admin.update_app(app, attrs))
+  defp apply_app_update(app, attrs) do
+    with {:ok, app} <- You.Admin.update_app(app, attrs), do: {:ok, app, nil}
+  end
 
   defp apply_providers(providers) do
     Enum.count(providers, fn attrs ->

@@ -193,10 +193,16 @@ defmodule You.Config.CLI do
   A one-line summary of what an import or preview touched, for printing.
   """
   def describe_summary(summary) do
-    summary
-    |> Map.take([:settings, :apps, :identity_providers, :webhook_endpoints])
-    |> Enum.map(fn {section, value} -> "#{count(value)} #{section}" end)
-    |> Enum.join(", ")
+    counts =
+      summary
+      |> Map.take([:settings, :apps, :identity_providers, :webhook_endpoints])
+      |> Enum.map(fn {section, value} -> "#{count(value)} #{section}" end)
+      |> Enum.join(", ")
+
+    case summary[:rotate_secrets] do
+      [_ | _] = slugs -> counts <> "; rotate the client secret of " <> Enum.join(slugs, ", ")
+      _ -> counts
+    end
   end
 
   defp count(value) when is_integer(value), do: value

@@ -54,6 +54,10 @@ of them at once.
   button "Change to web app", `PATCH /api/v1/apps/:id` with
   `application_type=web`, and a config bundle import make the secret. The
   console and the API show it one time. Other updates refuse the change.
+- The summary of a config bundle import names each app that got a new
+  client secret (`rotate_secrets`): a new web app, or a native app that
+  becomes web. The bundle carries no secret, so rotate the secret of each
+  of these apps after the import.
 - A code exchange with the `client_id` of another app gets `invalid_grant`,
   and the code stays valid for its own app. Before, the wrong client used
   up the code.

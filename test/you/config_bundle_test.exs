@@ -382,10 +382,33 @@ defmodule You.ConfigBundleTest do
         "apps" => [%{"slug" => "grow", "application_type" => "web"}]
       }
 
-      assert {:ok, _summary} = Bundle.import(payload)
+      assert {:ok, summary} = Bundle.import(payload)
       web = Admin.get_app!(app.id)
       assert web.application_type == :web
       assert web.client_secret_hash
+      assert summary.rotate_secrets == ["grow"]
+      assert You.Config.CLI.describe_summary(summary) =~ "rotate the client secret of grow"
+    end
+
+    test "the summary names each new web app, which has a secret that no one knows" do
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "new-web",
+            "name" => "New web",
+            "callback_url" => "https://n.example.com/cb"
+          },
+          %{
+            "slug" => "new-cli",
+            "name" => "New CLI",
+            "callback_url" => "http://127.0.0.1/new",
+            "application_type" => "native"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: 2, rotate_secrets: ["new-web"]}} = Bundle.import(payload)
     end
 
     test "a web app that becomes native is privileged: its secret goes" do
