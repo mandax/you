@@ -524,6 +524,38 @@ defmodule YouWeb.OIDCControllerTest do
                json_response(post(conn, ~p"/oauth/token", Map.merge(refresh, own)), 200)
     end
 
+    test "a public refresh stops when the app changes its application type", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, native, nil} =
+        Admin.create_app(%{
+          slug: "type-cli",
+          name: "Type CLI",
+          callback_url: "http://127.0.0.1/type",
+          application_type: "native"
+        })
+
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, native.slug)
+
+      %{"refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: native.slug)
+        |> json_response(200)
+
+      {:ok, _web} = Admin.update_app(native, %{application_type: "web"})
+
+      conn =
+        post(conn, ~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: refresh,
+          client_id: native.slug
+        )
+
+      assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
     test "a token from a public PKCE exchange refreshes with the client_id alone", %{
       conn: conn,
       user: user

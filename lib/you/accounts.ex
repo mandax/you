@@ -583,7 +583,14 @@ defmodule You.Accounts do
 
   @doc "Issues a refresh token for the user carrying the granted scopes and app."
   def create_refresh_token(%User{} = user, scopes, app_slug \\ nil, client_auth \\ nil) do
-    {token, user_token} = UserToken.build_refresh_token(user, scopes, app_slug, client_auth)
+    app_type = if client_auth == :public, do: app_type(app_slug)
+    insert_refresh_token(user, scopes, app_slug, client_auth, app_type)
+  end
+
+  defp insert_refresh_token(user, scopes, app_slug, client_auth, app_type) do
+    {token, user_token} =
+      UserToken.build_refresh_token(user, scopes, app_slug, client_auth, app_type)
+
     Repo.insert!(user_token)
     token
   end
@@ -622,9 +629,27 @@ defmodule You.Accounts do
     case {meta["app"], client} do
       {nil, _client} -> true
       {app, {:confidential, app}} -> true
-      {app, {:public, app}} -> meta["client_auth"] == "public"
+      {app, {:public, app}} -> meta["client_auth"] == "public" and public_app_type?(app, meta)
       _other -> false
     end
+  end
+
+  # A public refresh token records the type of its app at the exchange. A
+  # public refresh needs the same type now: an admin who changes a native app
+  # to `web` (or the reverse) stops the public refresh of its old tokens.
+  defp public_app_type?(app_slug, meta) do
+    type = app_type(app_slug)
+    not is_nil(type) and type == meta["app_type"]
+  end
+
+  defp app_type(nil), do: nil
+
+  defp app_type(app_slug) do
+    Repo.one(
+      from a in You.Admin.App,
+        where: a.slug == ^app_slug,
+        select: type(a.application_type, :string)
+    )
   end
 
   # The check and the delete are in one transaction, and the delete must
@@ -646,7 +671,9 @@ defmodule You.Accounts do
             Repo.rollback(:invalid)
 
           true ->
-            new_token = create_refresh_token(user, scopes, app_slug, client_auth)
+            new_token =
+              insert_refresh_token(user, scopes, app_slug, client_auth, meta["app_type"])
+
             {user, scopes, new_token, app_slug}
         end
       end)
