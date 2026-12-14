@@ -343,6 +343,47 @@ defmodule You.ConfigBundleTest do
     end
   end
 
+  describe "native apps in the preview" do
+    test "a native callback on another port or host is no change" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "cli",
+          name: "CLI",
+          callback_url: "http://127.0.0.1/cb",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "cli",
+            "name" => "CLI",
+            "callback_url" => "http://[::1]:9000/cb",
+            "application_type" => "native"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
+    end
+
+    test "a web app that becomes native is privileged: its secret goes" do
+      {:ok, _app, _secret} =
+        Admin.create_app(%{slug: "was-web", name: "Was web", callback_url: "http://127.0.0.1/cb"})
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "was-web", "application_type" => "native"}]
+      }
+
+      assert {:ok, %{apps: [diff]} = preview} = Bundle.preview(payload)
+      assert diff.deletes_secret
+      assert diff.privileged?
+      assert preview.privileged?
+    end
+  end
+
   describe "a hostile bundle's privileged changes are visible in the preview" do
     test "flags api_token, audit_webhook_url, a first-party app and an enabled provider" do
       payload = %{

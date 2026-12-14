@@ -3062,6 +3062,7 @@ defmodule YouWeb.ConsoleLive do
                 <dt class="font-mono">
                   {a.slug} <span class="text-muted-foreground">({action_label(a.action)})</span>
                   <span :if={a.first_party} class="text-signal-down">1st-party</span>
+                  <span :if={a.deletes_secret} class="text-signal-down">deletes secret</span>
                 </dt>
                 <dd class="font-mono text-right break-all">{a.callback_url}</dd>
               </div>
