@@ -87,8 +87,8 @@ defmodule You.Admin do
   Rotates the client secret for an existing app. Stores the new hash and
   returns the plaintext secret once.
 
-  A `native` app is a public client and has no secret, so the rotation is
-  refused with an error on `client_secret_hash`.
+  A `native` app is a public client and has no secret, so the function
+  refuses the rotation with an error on `client_secret_hash`.
 
   Returns `{:ok, app, new_secret}` or `{:error, changeset}`.
   """

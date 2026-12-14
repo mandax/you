@@ -67,7 +67,7 @@ defmodule YouWeb.AppLive.New do
   defp handle_create({:ok, app, nil}, socket) do
     {:noreply,
      socket
-     |> put_flash(:info, "#{app.name} is registered as a native app. It has no client secret.")
+     |> put_flash(:info, "You registered #{app.name} as a native app. It has no client secret.")
      |> push_navigate(to: ~p"/console/apps/#{app.slug}")}
   end
 
