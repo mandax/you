@@ -365,14 +365,22 @@ defmodule YouWeb.OIDCController do
     |> json(%{error: Atom.to_string(reason)})
   end
 
+  # A code exchange with PKCE and no client_id: the verifier proves the
+  # caller, so the code goes to it.
   defp issued_to?(nil, _client_id), do: true
   defp issued_to?(_app_slug, nil), do: true
   defp issued_to?(app_slug, client_id), do: app_slug == client_id
 
+  # A refresh token with no app (issued before tokens named their app) goes to
+  # any caller, as before. A token with an app goes only to that client, and
+  # the client must identify itself.
+  defp refresh_issued_to?(nil, _client_id), do: true
+  defp refresh_issued_to?(app_slug, client_id), do: app_slug == client_id
+
   defp exchange_refresh_token(conn, refresh_token, client_id) do
     case Accounts.rotate_refresh_token(refresh_token) do
       {:ok, user, scopes, new_refresh_token, app_slug} ->
-        if issued_to?(app_slug, client_id) do
+        if refresh_issued_to?(app_slug, client_id) do
           response =
             OIDC.issue_token_response(user, scopes, client_id, new_refresh_token, app_slug)
 
@@ -398,11 +406,21 @@ defmodule YouWeb.OIDCController do
     end
   end
 
+  # The client of a refresh request: the slug that a secret proves, or the
+  # `client_id` of a native app, which has no secret. A `client_id` alone
+  # does not identify a confidential app, so the result is then nil.
   defp token_client(conn, params) do
     case authenticate_token_client(conn, params) do
       {:ok, app} -> {:ok, app.slug}
-      :none -> {:ok, params["client_id"]}
+      :none -> {:ok, public_client_slug(params["client_id"])}
       error -> error
+    end
+  end
+
+  defp public_client_slug(client_id) do
+    case OIDC.authenticate_public_client(client_id) do
+      {:ok, app} -> app.slug
+      {:error, :invalid_client} -> nil
     end
   end
 

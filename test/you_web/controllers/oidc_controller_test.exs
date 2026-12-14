@@ -44,6 +44,7 @@ defmodule YouWeb.OIDCControllerTest do
     conn
     |> post(~p"/oauth/token", params)
     |> json_response(200)
+    |> Map.merge(%{"app" => app, "secret" => secret})
   end
 
   describe "GET /.well-known/openid-configuration" do
@@ -369,7 +370,9 @@ defmodule YouWeb.OIDCControllerTest do
       conn =
         post(conn, ~p"/oauth/token",
           grant_type: "refresh_token",
-          refresh_token: first["refresh_token"]
+          refresh_token: first["refresh_token"],
+          client_id: first["app"].slug,
+          client_secret: first["secret"]
         )
 
       assert %{
@@ -388,7 +391,12 @@ defmodule YouWeb.OIDCControllerTest do
     test "old refresh token cannot be reused after rotation", %{conn: conn, user: user} do
       first = exchange_code(conn, user, ["email"])
 
-      params = %{grant_type: "refresh_token", refresh_token: first["refresh_token"]}
+      params = %{
+        grant_type: "refresh_token",
+        refresh_token: first["refresh_token"],
+        client_id: first["app"].slug,
+        client_secret: first["secret"]
+      }
 
       assert json_response(post(conn, ~p"/oauth/token", params), 200)
 
@@ -443,6 +451,41 @@ defmodule YouWeb.OIDCControllerTest do
         )
 
       assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
+    test "a refresh token bound to an app needs the client to identify itself", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+      params = %{grant_type: "refresh_token", refresh_token: first["refresh_token"]}
+
+      assert %{"error" => "invalid_grant"} =
+               json_response(post(conn, ~p"/oauth/token", params), 400)
+    end
+
+    test "a web app proves its secret, the client_id alone is not enough", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+
+      conn =
+        post(conn, ~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: first["refresh_token"],
+          client_id: first["app"].slug
+        )
+
+      assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
+    test "a refresh token with no app still works without a client", %{conn: conn, user: user} do
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      conn = post(conn, ~p"/oauth/token", grant_type: "refresh_token", refresh_token: unbound)
+
+      assert %{"refresh_token" => _} = json_response(conn, 200)
     end
 
     test "a refresh token bound to app A is refused to app B", %{conn: conn, user: user} do
