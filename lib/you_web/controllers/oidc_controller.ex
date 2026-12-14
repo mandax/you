@@ -301,7 +301,8 @@ defmodule YouWeb.OIDCController do
   secret that names no app also gets 200 and revokes nothing (RFC 7009
   section 2.2). A `client_id` is a public identifier, the same as in OAuth
   (RFC 6749 section 2.2): other endpoints show which apps exist. Only a
-  wrong secret, or no `client_id` at all, gets 401 `invalid_client`.
+  wrong secret, no `client_id` at all, or an empty `client_id` gets 401
+  `invalid_client`.
   """
   def revoke(conn, params) do
     case revoking_client(conn, params) do
