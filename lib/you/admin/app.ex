@@ -58,11 +58,17 @@ defmodule You.Admin.App do
     field :allowed_roles, {:array, :string}, default: ["user", "admin"]
     field :default_role, :string, default: "user"
     field :first_party, :boolean, default: false
+    field :application_type, Ecto.Enum, values: [:web, :native], default: :web
     field :client_secret_hash, :binary
     timestamps()
   end
 
   @auth_methods ~w(password magic_link passkey social)
+  @application_types ~w(web native)a
+
+  # RFC 8252 section 8.3: a native app listens on a loopback IP literal, not
+  # on `localhost`, which a resolver can send off the machine.
+  @loopback_hosts ["127.0.0.1", "::1"]
   @theme_modes ~w(system light dark)
 
   @max_jwt_expiry_hours 720
@@ -143,6 +149,46 @@ defmodule You.Admin.App do
       do: minutes
 
   def resolved_code_expiry_minutes(_app), do: You.Settings.get(:code_expiry_minutes)
+
+  @doc """
+  The client types an app can have (OpenID Connect Dynamic Client
+  Registration, `application_type`).
+
+    * `web`: a confidential client. It has a client secret, and its callback
+      URL must match exactly.
+    * `native`: a public client on the user's device, for example a CLI or a
+      desktop app (RFC 8252). It has no client secret, it must use PKCE, and
+      its callback is a loopback URL on any port. It can also use the device
+      authorization grant (RFC 8628).
+  """
+  def application_types, do: @application_types
+
+  @doc "Whether the app is a native public client."
+  def native?(%__MODULE__{application_type: :native}), do: true
+  def native?(_app), do: false
+
+  @doc """
+  The loopback form of a redirect URL, or `:error` when the URL is not a
+  loopback redirect.
+
+  RFC 8252 section 7.3: a native app opens a port at the time of the request,
+  so the port is not part of the match. The form drops the port and writes
+  the host as `127.0.0.1`, so that `http://[::1]:<port>/cb` and
+  `http://127.0.0.1:<port>/cb` give the same form. The scheme must be `http`,
+  the host an IP loopback literal, and the URL must carry no user info or
+  fragment. The path and the query stay as they are.
+  """
+  def loopback_form(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: "http", host: host, userinfo: nil, fragment: nil} = uri
+      when host in @loopback_hosts ->
+        {:ok,
+         URI.to_string(%URI{scheme: "http", host: "127.0.0.1", path: uri.path, query: uri.query})}
+
+      _ ->
+        :error
+    end
+  end
 
   @doc "How an app's login page picks a theme. `system` follows the visitor."
   def theme_modes, do: @theme_modes
@@ -268,11 +314,14 @@ defmodule You.Admin.App do
       :allowed_roles,
       :default_role,
       :first_party,
+      :application_type,
       :jwt_expiry_hours,
       :code_expiry_minutes,
       :custom_claims
     ])
     |> validate_required([:slug, :name, :callback_url])
+    |> validate_native_callback()
+    |> clear_native_secret()
     |> validate_slug()
     |> validate_hostname_label()
     # An app with no allowed roles can never have a role assigned, so every
@@ -372,6 +421,35 @@ defmodule You.Admin.App do
     |> validate_exclusion(:slug, @reserved_slugs,
       message: "is reserved for a console page (/console/apps/new) and cannot be used as a slug"
     )
+  end
+
+  # A native app registers its loopback callback; You stores the loopback
+  # form, so the unique index on `callback_url` also stops two native apps
+  # from sharing one callback when the port is ignored.
+  defp validate_native_callback(changeset) do
+    with :native <- get_field(changeset, :application_type),
+         url when is_binary(url) <- get_field(changeset, :callback_url),
+         {:ok, form} <- loopback_form(url) do
+      put_change(changeset, :callback_url, form)
+    else
+      :error ->
+        add_error(
+          changeset,
+          :callback_url,
+          "must be a loopback URL (http://127.0.0.1/path or http://[::1]/path) for a native app"
+        )
+
+      _ ->
+        changeset
+    end
+  end
+
+  # A native app runs on the user's device and cannot keep a secret, so it
+  # has none. A web app that becomes native loses its secret here.
+  defp clear_native_secret(changeset) do
+    if get_field(changeset, :application_type) == :native,
+      do: put_change(changeset, :client_secret_hash, nil),
+      else: changeset
   end
 
   # `cast/3` already normalises a blank `hostname_label` param to `nil` and
