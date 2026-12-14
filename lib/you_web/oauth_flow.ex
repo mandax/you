@@ -56,12 +56,22 @@ defmodule YouWeb.OAuthFlow do
   end
 
   @doc """
+  Whether a signed-in user can skip the consent page for `app`: only for a
+  `first_party` app that is not `native`. Any local program can start a flow
+  for a native app on its own loopback port with its own PKCE challenge, so
+  You always asks the user (RFC 8252 section 8.6).
+  """
+  def skip_consent?(%You.Admin.App{application_type: :native}), do: false
+  def skip_consent?(%You.Admin.App{first_party: first_party?}), do: first_party? == true
+  def skip_consent?(_app), do: false
+
+  @doc """
   Finishes an authorization for a user who is already signed in to You: record
   consent, mint a code, redirect back to the consumer.
 
   This is what the consent screen posts to, and what `UserSessionController.new/2`
-  calls instead of rendering that screen when the in-flight app is
-  `first_party` — deployment mode plays no part in that decision. Consent is
+  calls instead of rendering that screen when `skip_consent?/1` is true for
+  the in-flight app — deployment mode plays no part in that decision. Consent is
   recorded either way, so an app that starts first-party and is later
   demoted (or an instance that changes mode) has no gap in its consent
   records.

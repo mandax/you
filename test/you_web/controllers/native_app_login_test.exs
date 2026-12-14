@@ -111,6 +111,19 @@ defmodule YouWeb.NativeAppLoginTest do
     assert get_session(conn, :state) == nil
   end
 
+  test "a signed-in user always sees the consent page for a first-party native app (RFC 8252 section 8.6)",
+       %{conn: conn, user: user} do
+    {:ok, _app} =
+      "example-cli" |> You.Admin.get_app_by_slug!() |> You.Admin.update_app(%{first_party: true})
+
+    conn =
+      conn
+      |> log_in_user(user)
+      |> get(~p"/users/log-in", callback_url: @loopback, code_challenge: "challenge", state: "s6")
+
+    assert html_response(conn, 200) =~ ~s(id="authorize_form")
+  end
+
   describe "an emailed link opened in another browser" do
     @flow %{callback_url: @loopback, code_challenge: "challenge", state: "s4"}
 

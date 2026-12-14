@@ -42,7 +42,7 @@ defmodule YouWeb.UserSessionController do
       user = conn.assigns.current_scope.user
       app = app_for(conn)
 
-      case app && app.first_party && YouWeb.OAuthFlow.authorize_signed_in(conn, user) do
+      case YouWeb.OAuthFlow.skip_consent?(app) && YouWeb.OAuthFlow.authorize_signed_in(conn, user) do
         %Plug.Conn{} = conn ->
           conn
 
