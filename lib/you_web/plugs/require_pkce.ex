@@ -13,8 +13,8 @@ defmodule YouWeb.Plugs.RequirePkce do
 
   With `session: true` (the default), a value that the request does not carry
   comes from the session, because the action keeps the flow of an earlier
-  page. A request with its own `callback_url` starts a new flow, so then only
-  the request counts. With `session: false`, only the request counts always,
+  page. A request that starts a new flow (`YouWeb.OAuthFlow.new_flow?/2`)
+  counts alone. With `session: false`, only the request counts always,
   because the action replaces the flow in the session.
 
   `YouWeb.OAuthFlow.complete_login/3` makes the same check at the end of a
@@ -32,7 +32,7 @@ defmodule YouWeb.Plugs.RequirePkce do
 
   @impl true
   def call(conn, use_session?) do
-    use_session? = use_session? and not is_binary(conn.params["callback_url"])
+    use_session? = use_session? and not OAuthFlow.new_flow?(conn, conn.params)
     callback_url = flow_value(conn, "callback_url", :callback_url, use_session?)
     challenge = flow_value(conn, "code_challenge", :code_challenge, use_session?)
 

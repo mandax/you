@@ -124,6 +124,21 @@ defmodule YouWeb.NativeAppLoginTest do
     assert html_response(conn, 200) =~ ~s(id="authorize_form")
   end
 
+  test "a request with the same callback_url continues the flow in the session", %{conn: conn} do
+    session = %{callback_url: @loopback, code_challenge: "challenge", state: "s7"}
+
+    for path <- [~p"/users/register", ~p"/users/reset-password"] do
+      conn =
+        conn
+        |> init_test_session(session)
+        |> get(path, callback_url: @loopback)
+
+      assert html_response(conn, 200)
+      assert get_session(conn, :code_challenge) == "challenge"
+      assert get_session(conn, :state) == "s7"
+    end
+  end
+
   describe "an emailed link opened in another browser" do
     @flow %{callback_url: @loopback, code_challenge: "challenge", state: "s4"}
 

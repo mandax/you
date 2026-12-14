@@ -150,14 +150,14 @@ defmodule YouWeb.OAuthFlow do
   Stores the `code_challenge` and the `state` of the request in the session,
   for a page that continues the flow (sign-up, password reset).
 
-  A request with a `callback_url` starts a new flow: its own values replace
+  When the request starts a new flow (`new_flow?/2`), its own values replace
   the values in the session, and a value that it does not carry becomes nil.
   Thus a new flow never keeps the PKCE challenge or the state of an old one.
-  A request with no `callback_url` continues the flow in the session: only a
-  value that it carries replaces the old one.
+  Else the request continues the flow in the session, and only a value that
+  it carries replaces the old one.
   """
   def put_link_params(conn, params) do
-    new_flow? = is_binary(params["callback_url"])
+    new_flow? = new_flow?(conn, params)
 
     Enum.reduce([code_challenge: "code_challenge", state: "state"], conn, fn {key, param}, conn ->
       case params[param] do
@@ -166,6 +166,23 @@ defmodule YouWeb.OAuthFlow do
         _ -> conn
       end
     end)
+  end
+
+  @doc """
+  Whether a request starts a new OAuth flow, and not continues the flow in
+  the session: its `callback_url` is not the one in the session, or it
+  carries its own `code_challenge` or `state`. A request with no
+  `callback_url` continues the flow.
+  """
+  def new_flow?(conn, params) do
+    case params["callback_url"] do
+      callback_url when is_binary(callback_url) ->
+        callback_url != get_session(conn, :callback_url) or
+          is_binary(params["code_challenge"]) or is_binary(params["state"])
+
+      _ ->
+        false
+    end
   end
 
   # Where the flow in the session ends: `{:code, url}` for a registered

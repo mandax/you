@@ -7,14 +7,16 @@ defmodule YouWeb.UserResetPasswordController do
   alias YouWeb.RequestURL
 
   def new(conn, params) do
+    # Before the callback_url changes: `put_link_params/2` compares the
+    # callback of the request with the one in the session.
+    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
+
     conn =
       if callback_url = params["callback_url"] || get_session(conn, :callback_url) do
         put_session(conn, :callback_url, callback_url)
       else
         conn
       end
-
-    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
 
     conn =
       if param_scopes = params["scope"] do
@@ -56,6 +58,10 @@ defmodule YouWeb.UserResetPasswordController do
   end
 
   def edit(conn, %{"token" => token} = params) do
+    # Before the callback_url changes: `put_link_params/2` compares the
+    # callback of the request with the one in the session.
+    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
+
     conn =
       if callback_url = params["callback_url"] || get_session(conn, :callback_url) do
         put_session(conn, :callback_url, callback_url)
@@ -70,8 +76,6 @@ defmodule YouWeb.UserResetPasswordController do
       else
         conn
       end
-
-    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
 
     conn = YouWeb.AppBranding.put_app_param(conn, params)
 

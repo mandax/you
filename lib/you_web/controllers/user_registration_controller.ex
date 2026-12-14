@@ -8,14 +8,16 @@ defmodule YouWeb.UserRegistrationController do
   alias YouWeb.RequestURL
 
   def new(conn, params) do
+    # Before the callback_url changes: `put_link_params/2` compares the
+    # callback of the request with the one in the session.
+    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
+
     conn =
       if callback_url = params["callback_url"] || get_session(conn, :callback_url) do
         put_session(conn, :callback_url, callback_url)
       else
         conn
       end
-
-    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
 
     conn =
       if param_scopes = params["scope"] do
