@@ -57,6 +57,7 @@ defmodule YouWeb.OIDCControllerTest do
                "userinfo_endpoint" => userinfo_endpoint,
                "introspection_endpoint" => introspection_endpoint,
                "revocation_endpoint" => revocation_endpoint,
+               "device_authorization_endpoint" => device_endpoint,
                "jwks_uri" => jwks_uri,
                "response_types_supported" => ["code"],
                "grant_types_supported" => grant_types,
@@ -75,7 +76,14 @@ defmodule YouWeb.OIDCControllerTest do
       assert introspection_endpoint == "#{issuer}/oauth/introspect"
       assert revocation_endpoint == "#{issuer}/oauth/revoke"
       assert jwks_uri == "#{issuer}/.well-known/jwks.json"
-      assert Enum.sort(grant_types) == ["authorization_code", "refresh_token"]
+      assert device_endpoint == "#{issuer}/oauth/device_authorization"
+
+      assert Enum.sort(grant_types) == [
+               "authorization_code",
+               "refresh_token",
+               "urn:ietf:params:oauth:grant-type:device_code"
+             ]
+
       assert "client_secret_basic" in auth_methods
       assert "client_secret_post" in auth_methods
       assert "none" in auth_methods

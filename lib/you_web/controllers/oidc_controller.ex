@@ -2,8 +2,11 @@ defmodule YouWeb.OIDCController do
   use YouWeb, :controller
 
   alias You.Accounts
+  alias You.DeviceAuthorizations
   alias You.JWT
   alias You.OIDC
+
+  @device_code_grant "urn:ietf:params:oauth:grant-type:device_code"
 
   @doc """
   GET /.well-known/openid-configuration
@@ -26,9 +29,10 @@ defmodule YouWeb.OIDCController do
       userinfo_endpoint: "#{base}/oauth/userinfo",
       introspection_endpoint: "#{base}/oauth/introspect",
       revocation_endpoint: "#{base}/oauth/revoke",
+      device_authorization_endpoint: "#{base}/oauth/device_authorization",
       jwks_uri: "#{base}/.well-known/jwks.json",
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: ["authorization_code", "refresh_token", @device_code_grant],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: ["email", "profile", "roles"],
       id_token_signing_alg_values_supported: ["EdDSA"],
@@ -69,6 +73,12 @@ defmodule YouWeb.OIDCController do
       trusted by transport and needs no credentials.
     * `refresh_token`: rotates a refresh token (single-use) and issues a
       fresh token set for the same user and scopes.
+    * `urn:ietf:params:oauth:grant-type:device_code` (RFC 8628): one poll of
+      a device authorization request. A native app sends `device_code` and
+      `client_id`. Until a user approves the request, the answer is
+      `authorization_pending`, or `slow_down` when the app polls faster
+      than the `interval`. Then the answer is the token set (one time), or
+      `access_denied` or `expired_token`.
 
   ## Client authentication
 
@@ -83,6 +93,19 @@ defmodule YouWeb.OIDCController do
   An exchange presenting neither is rejected with `invalid_client`, and so is a
   code redeemed by a client other than the one it was issued to.
   """
+  def create_token(conn, %{"grant_type" => @device_code_grant} = params) do
+    case params do
+      %{"device_code" => device_code, "client_id" => client_id}
+      when is_binary(device_code) and is_binary(client_id) ->
+        device_code
+        |> DeviceAuthorizations.poll(client_id)
+        |> device_token_response(conn)
+
+      _ ->
+        invalid_request(conn, "Missing required parameter: device_code or client_id.")
+    end
+  end
+
   def create_token(conn, %{"grant_type" => "refresh_token"} = params) do
     with {:ok, client_id} <- token_client(conn, params),
          %{"refresh_token" => refresh_token} <- params do
@@ -116,6 +139,49 @@ defmodule YouWeb.OIDCController do
 
   def create_token(conn, _params) do
     invalid_request(conn, "Missing required parameter: code.")
+  end
+
+  @doc """
+  POST /oauth/device_authorization
+
+  RFC 8628 section 3.1: a native app asks for a device code and a user code.
+  The app shows the user code and `verification_uri` to the user, and then
+  polls the token endpoint with the device code.
+
+  Only a `native` app can use the grant. A native app is a public client, so
+  `client_id` alone identifies it.
+  """
+  def device_authorization(conn, %{"client_id" => client_id} = params)
+      when is_binary(client_id) do
+    case DeviceAuthorizations.start(client_id, params["scope"]) do
+      {:ok, started} ->
+        verification_uri = YouWeb.Endpoint.url() <> "/device"
+
+        json(conn, %{
+          device_code: started.device_code,
+          user_code: started.user_code,
+          verification_uri: verification_uri,
+          verification_uri_complete:
+            verification_uri <> "?" <> URI.encode_query(user_code: started.user_code),
+          expires_in: started.expires_in,
+          interval: started.interval
+        })
+
+      {:error, :invalid_client} ->
+        reject_client(conn, "Unknown client.")
+
+      {:error, :unauthorized_client} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{
+          error: "unauthorized_client",
+          error_description: "Only a native app can use the device authorization grant."
+        })
+    end
+  end
+
+  def device_authorization(conn, _params) do
+    invalid_request(conn, "Missing required parameter: client_id.")
   end
 
   @doc """
@@ -235,6 +301,34 @@ defmodule YouWeb.OIDCController do
       :not_found ->
         invalid_grant(conn, "The authorization code is invalid or has expired.")
     end
+  end
+
+  defp device_token_response({:ok, user, scopes, app_slug}, conn) do
+    response = OIDC.issue_token_response(user, scopes, app_slug, nil, app_slug)
+
+    :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
+      user_id: user.id,
+      scopes: scopes,
+      grant: "device_code"
+    })
+
+    json(conn, response)
+  end
+
+  # `authorization_pending` and `slow_down` come back at each poll, so only
+  # the final answers go into the audit trail.
+  defp device_token_response({:error, reason}, conn) do
+    if reason in [:access_denied, :expired_token, :invalid_grant] do
+      :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
+        result: :failure,
+        reason: reason,
+        grant: "device_code"
+      })
+    end
+
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: Atom.to_string(reason)})
   end
 
   defp issued_to?(nil, _client_id), do: true

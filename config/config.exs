@@ -80,6 +80,9 @@ config :you, YouWeb.RateLimit, %{
   headless_login: {5, 60_000},
   headless_register: {5, 60_000},
   oauth_token: {10, 60_000},
+  device_authorization: {10, 60_000},
+  # Each attempt checks a user code of a device authorization request.
+  device_verification: {10, 60_000},
   api_mgmt: {120, 60_000},
   # Unlike every limit above, `/auth/:provider` verifies no credential — the
   # goal here is only to bound how fast an anonymous GET can write flow rows,
