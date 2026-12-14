@@ -171,8 +171,15 @@ defmodule YouWeb.OIDCController do
   Only a `native` app can use the grant. A native app is a public client, so
   `client_id` alone identifies it.
   """
-  def device_authorization(conn, %{"client_id" => client_id} = params)
-      when is_binary(client_id) do
+  def device_authorization(conn, params) do
+    case device_client_id(conn, params) do
+      client_id when is_binary(client_id) -> start_device_authorization(conn, client_id, params)
+      {:error, :invalid_client} -> reject_client(conn, "Only a native app can use this grant.")
+      nil -> invalid_request(conn, "Missing required parameter: client_id.")
+    end
+  end
+
+  defp start_device_authorization(conn, client_id, params) do
     case DeviceAuthorizations.start(client_id, params["scope"]) do
       {:ok, started} ->
         verification_uri = YouWeb.Endpoint.url() <> "/device"
@@ -206,10 +213,6 @@ defmodule YouWeb.OIDCController do
           error_description: "No free user code. Try again."
         })
     end
-  end
-
-  def device_authorization(conn, _params) do
-    invalid_request(conn, "Missing required parameter: client_id.")
   end
 
   @doc """
@@ -452,7 +455,7 @@ defmodule YouWeb.OIDCController do
   defp device_client_id(conn, params) do
     case presented_credentials(conn, params) do
       {:public, client_id} -> client_id
-      :none -> params["client_id"]
+      :none -> with {:public, client_id} <- public_client(params["client_id"]), do: client_id
       {_client_id, _secret} -> {:error, :invalid_client}
     end
   end

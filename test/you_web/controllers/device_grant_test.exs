@@ -24,6 +24,20 @@ defmodule YouWeb.DeviceGrantTest do
   end
 
   describe "POST /oauth/device_authorization" do
+    test "takes the client_id from HTTP Basic with an empty password", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("authorization", Plug.BasicAuth.encode_basic_auth("example-cli", ""))
+        |> post(~p"/oauth/device_authorization", scope: "email")
+
+      assert %{"device_code" => _, "user_code" => _} = json_response(conn, 200)
+    end
+
+    test "answers invalid_request for a client_id that is not a string", %{conn: conn} do
+      conn = post(conn, ~p"/oauth/device_authorization", client_id: %{"a" => "b"})
+      assert %{"error" => "invalid_request"} = json_response(conn, 400)
+    end
+
     test "returns the codes and the verification URIs", %{conn: conn} do
       conn = post(conn, ~p"/oauth/device_authorization", client_id: "example-cli", scope: "email")
 
