@@ -368,6 +368,27 @@ defmodule You.ConfigBundleTest do
       assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
     end
 
+    test "a native app that becomes web is privileged in the preview: it gets a secret" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "grow-preview",
+          name: "Grow preview",
+          callback_url: "http://127.0.0.1/grow-preview",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "grow-preview", "application_type" => "web"}]
+      }
+
+      assert {:ok, %{apps: [diff]} = preview} = Bundle.preview(payload)
+      assert diff.creates_secret
+      refute diff.deletes_secret
+      assert diff.privileged?
+      assert preview.privileged?
+    end
+
     test "a native app that becomes web gets a new secret on import" do
       {:ok, app, nil} =
         Admin.create_app(%{

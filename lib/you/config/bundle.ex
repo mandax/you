@@ -341,6 +341,7 @@ defmodule You.Config.Bundle do
           callback_url: attrs["callback_url"],
           first_party: first_party?,
           deletes_secret: false,
+          creates_secret: false,
           privileged?: first_party?
         }
 
@@ -349,6 +350,7 @@ defmodule You.Config.Bundle do
         changed? = fields_changed?(attrs, app, @app_fields)
         first_party? = truthy?(Map.get(attrs, "first_party", app.first_party))
         deletes_secret? = deletes_secret?(attrs, app)
+        creates_secret? = creates_secret?(attrs, app)
 
         %{
           action: if(changed?, do: :update, else: :unchanged),
@@ -356,7 +358,8 @@ defmodule You.Config.Bundle do
           callback_url: Map.get(attrs, "callback_url", app.callback_url),
           first_party: first_party?,
           deletes_secret: deletes_secret?,
-          privileged?: first_party? or deletes_secret?
+          creates_secret: creates_secret?,
+          privileged?: first_party? or deletes_secret? or creates_secret?
         }
     end
   end
@@ -374,6 +377,13 @@ defmodule You.Config.Bundle do
   end
 
   defp loopback_callback(attrs, _app), do: attrs
+
+  # A native app that becomes web gets a new client secret
+  # (`Admin.convert_to_web_app/2`) that no one knows until an admin rotates it.
+  defp creates_secret?(attrs, app) do
+    app.application_type == :native and
+      to_string(Map.get(attrs, "application_type", "native")) == "web"
+  end
 
   # A web app that becomes native loses its client secret (`App.changeset/2`),
   # which the import cannot undo.

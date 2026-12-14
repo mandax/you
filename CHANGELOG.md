@@ -54,6 +54,7 @@ of them at once.
   button "Change to web app", `PATCH /api/v1/apps/:id` with
   `application_type=web`, and a config bundle import make the secret. The
   console and the API show it one time. Other updates refuse the change.
+  The bundle preview marks such an app as privileged (`creates_secret`).
 - The summary of a config bundle import names each app that got a new
   client secret (`rotate_secrets`): a new web app, or a native app that
   becomes web. The bundle carries no secret, so rotate the secret of each
