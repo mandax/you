@@ -601,10 +601,6 @@ defmodule You.Admin do
     end
   end
 
-  # A web callback on a loopback IP and a native callback with the same
-  # loopback form would match the same redirects: the exact web match would
-  # take the flows of the native app on one port. One loopback form belongs
-  # to one app, so the second app gets an error on `callback_url`.
   # Runs the check of validate_loopback_owner/1 and the write of the app in
   # one transaction. The Repo uses `default_transaction_mode: :immediate`, so
   # BEGIN takes the SQLite write lock: no other write can add a callback on
@@ -618,6 +614,10 @@ defmodule You.Admin do
     result
   end
 
+  # A web callback on a loopback IP and a native callback with the same
+  # loopback form would match the same redirects: the exact web match would
+  # take the flows of the native app on one port. One loopback form belongs
+  # to one app, so the second app gets an error on `callback_url`.
   defp validate_loopback_owner(%Ecto.Changeset{valid?: true} = changeset) do
     app = Ecto.Changeset.apply_changes(changeset)
 
