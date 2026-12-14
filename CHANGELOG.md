@@ -34,8 +34,11 @@ of them at once.
   Two new rate-limit keys, `device_authorization` and `device_verification`,
   allow 10 requests a minute for each IP.
 
-- **Revocation for native apps (RFC 7009).** `/oauth/revoke` accepts a
-  native app by `client_id` alone, and it now also revokes refresh tokens.
+- **Public revocation (RFC 7009).** `/oauth/revoke` accepts a client by
+  `client_id` alone: a native app, or a web app after a PKCE exchange with
+  no secret. Such a client revokes only the tokens of its public exchanges,
+  never a refresh token that needs the secret. `/oauth/revoke` now also
+  revokes refresh tokens.
   The discovery document lists `revocation_endpoint_auth_methods_supported`.
 
 ### Changed
@@ -43,6 +46,16 @@ of them at once.
 - **A native app always shows the consent page.** A signed-in user no longer
   skips consent for a `first_party` app when the app is `native`: any local
   program can start a flow on its own loopback port (RFC 8252 section 8.6).
+  Also a sign-in (password, magic link, TOTP, social login) or a password
+  reset in the flow of a native app ends at the consent page, not at the
+  loopback.
+- **A native app becomes `web` only with a new client secret.** The console
+  button "Change to web app", `PATCH /api/v1/apps/:id` with
+  `application_type=web`, and a config bundle import make the secret. The
+  console and the API show it one time. Other updates refuse the change.
+- A code exchange with the `client_id` of another app gets `invalid_grant`,
+  and the code stays valid for its own app. Before, the wrong client used
+  up the code.
 - A refresh token with no app (from before this release) gets the claims of
   an app (`aud`, `client_id`, roles) only when the client proves its secret.
   With a `client_id` alone, the new tokens name no app.
