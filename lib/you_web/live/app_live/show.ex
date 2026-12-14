@@ -317,7 +317,14 @@ defmodule YouWeb.AppLive.Show do
         {:noreply, put_flash(socket, :error, "Could not change: the app no longer exists.")}
 
       {:error, changeset} ->
-        {:noreply, put_flash(socket, :error, "Could not change: #{error_summary(changeset)}")}
+        # An error on `id`: another admin deleted the app between the read
+        # and the update.
+        reason =
+          if changeset.errors[:id],
+            do: "the app no longer exists.",
+            else: error_summary(changeset)
+
+        {:noreply, put_flash(socket, :error, "Could not change: #{reason}")}
     end
   end
 

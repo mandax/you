@@ -477,7 +477,6 @@ defmodule You.IAM.Server do
     end)
   end
 
-  # Verifies the app slug + secret AND that the app is trusted first-party.
   # How the client of a refresh token counts for the refresh and revoke
   # rules: a native app is a public client (it has no secret), any other app
   # a confidential one. The headless grants prove the secret, and the
@@ -491,6 +490,7 @@ defmodule You.IAM.Server do
     end
   end
 
+  # Verifies the app slug + secret AND that the app is trusted first-party.
   defp verify_first_party_client(client_id, client_secret) do
     case verify_client_secret(client_id, client_secret) do
       {:ok, %App{first_party: true} = app} -> {:ok, app}

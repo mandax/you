@@ -471,6 +471,9 @@ defmodule You.Admin do
   def convert_to_web_app(%App{application_type: :native} = app, attrs) do
     attrs = attrs |> Map.new(fn {key, value} -> {to_string(key), value} end)
     secret = new_secret()
+    # The audit names the app by its slug from before the save, the same as
+    # update_app/2, also when this update changes the slug.
+    slug = app.slug
     changeset = App.changeset(app, Map.put(attrs, "application_type", "web"))
     # The same update can change other fields (an API PATCH with a new name,
     # a bundle import). They get the update_app event that an ordinary update
@@ -481,22 +484,22 @@ defmodule You.Admin do
     |> put_secret_hash(secret)
     |> save_app(&update_if_native(&1, app.id))
     |> case do
-      {:ok, app} ->
+      {:ok, saved} ->
         You.Mode.invalidate_app_cache()
 
         :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
           action: "convert_to_web_app",
-          app_slug: app.slug
+          app_slug: slug
         })
 
         if other_fields? do
           :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
             action: "update_app",
-            app_slug: app.slug
+            app_slug: slug
           })
         end
 
-        {:ok, app, secret}
+        {:ok, saved, secret}
 
       {:error, changeset} ->
         {:error, changeset}
@@ -633,11 +636,16 @@ defmodule You.Admin do
   # so it applies only while the row is still native. save_app/2 runs this
   # check and the write in one transaction with the write lock.
   defp update_if_native(changeset, id) do
-    if Repo.exists?(from(a in App, where: a.id == ^id and a.application_type == :native)) do
-      Repo.update(changeset)
-    else
-      {:error,
-       Ecto.Changeset.add_error(changeset, :application_type, "only a native app becomes web")}
+    case Repo.one(from(a in App, where: a.id == ^id, select: a.application_type)) do
+      :native ->
+        Repo.update(changeset)
+
+      nil ->
+        {:error, Ecto.Changeset.add_error(changeset, :id, "no longer exists")}
+
+      _web ->
+        {:error,
+         Ecto.Changeset.add_error(changeset, :application_type, "only a native app becomes web")}
     end
   end
 
