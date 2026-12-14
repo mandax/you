@@ -387,6 +387,28 @@ defmodule YouWeb.ConsoleLiveTest do
   describe "apps" do
     # Creation lives at its own page now (`AppLive.New`, #130) — see
     # `test/you_web/live/app_live/new_test.exs`.
+    test "a native app shows a public client, not an idle secret", %{conn: conn} do
+      {:ok, _web, _secret} =
+        You.Admin.create_app(%{
+          slug: "list-web",
+          name: "List Web",
+          callback_url: "https://l.example.com/cb"
+        })
+
+      {:ok, _native, nil} =
+        You.Admin.create_app(%{
+          slug: "list-cli",
+          name: "List CLI",
+          callback_url: "http://127.0.0.1/list",
+          application_type: "native"
+        })
+
+      {:ok, lv, _html} = live(conn, "/console/apps")
+
+      assert lv |> element("#app-list-cli-secret") |> render() =~ "public"
+      assert lv |> element("#app-list-web-secret") |> render() =~ "run"
+    end
+
     test "the New app button navigates to the registration page", %{conn: conn} do
       {:ok, lv, _html} = live(conn, "/console/apps")
 
