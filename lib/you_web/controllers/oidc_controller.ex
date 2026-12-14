@@ -352,7 +352,7 @@ defmodule YouWeb.OIDCController do
   # `authorization_pending` and `slow_down` come back at each poll, so only
   # the final answers go into the audit trail.
   defp device_token_response({:error, reason}, conn) do
-    if reason in [:access_denied, :expired_token, :invalid_grant] do
+    if reason in [:access_denied, :expired_token, :invalid_grant, :unauthorized_client] do
       :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
         result: :failure,
         reason: reason,

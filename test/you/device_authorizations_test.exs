@@ -150,6 +150,36 @@ defmodule You.DeviceAuthorizationsTest do
     end
   end
 
+  describe "an app that is no longer native" do
+    setup %{app: app} do
+      {started, request} = started()
+
+      web = fn ->
+        Repo.update_all(where(Admin.App, id: ^app.id), set: [application_type: :web])
+      end
+
+      %{started: started, request: request, web: web}
+    end
+
+    test "has no pending request", %{started: started, web: web} do
+      web.()
+      assert DeviceAuthorizations.fetch_pending(started.user_code) == {:error, :not_found}
+    end
+
+    test "cannot get an approval", %{request: request, user: user, web: web} do
+      web.()
+      assert DeviceAuthorizations.approve(request, user) == {:error, :not_found}
+    end
+
+    test "gets no tokens", %{started: started, request: request, user: user, web: web} do
+      {:ok, _} = DeviceAuthorizations.approve(request, user)
+      web.()
+
+      assert DeviceAuthorizations.poll(started.device_code, "example-cli") ==
+               {:error, :unauthorized_client}
+    end
+  end
+
   test "cleanup_expired/0 keeps a request for one hour after its expiry" do
     {late, _request} = started()
     started()

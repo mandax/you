@@ -128,10 +128,11 @@ defmodule You.DeviceAuthorizations do
          %DeviceAuthorization{} = request <-
            Repo.one(
              from r in DeviceAuthorization,
+               join: a in assoc(r, :app),
                where:
                  r.user_code_hash == ^hash(normalized) and r.status == :pending and
-                   r.expires_at > ^now(),
-               preload: :app
+                   r.expires_at > ^now() and a.application_type == :native,
+               preload: [app: a]
            ) do
       {:ok, request}
     else
@@ -169,12 +170,17 @@ defmodule You.DeviceAuthorizations do
   end
 
   # The `pending` condition makes the decision one-shot: a second approval
-  # or a late denial changes no row.
+  # or a late denial changes no row. The app condition stops an approval
+  # after an admin changes the app to `web`.
   defp decide(request, changes) do
+    native_apps = from(a in App, where: a.application_type == :native, select: a.id)
+
     {count, _} =
       Repo.update_all(
         from(r in DeviceAuthorization,
-          where: r.id == ^request.id and r.status == :pending and r.expires_at > ^now()
+          where:
+            r.id == ^request.id and r.status == :pending and r.expires_at > ^now() and
+              r.app_id in subquery(native_apps)
         ),
         set: Keyword.put(changes, :updated_at, now())
       )
@@ -188,8 +194,9 @@ defmodule You.DeviceAuthorizations do
   Returns `{:ok, user, scopes, app_slug}` one time for an approved request,
   then deletes it. Else returns `{:error, reason}`, where `reason` is the
   OAuth error code: `:authorization_pending`, `:slow_down`, `:access_denied`,
-  `:expired_token`, or `:invalid_grant` (an unknown code, or a code of
-  another client).
+  `:expired_token`, `:invalid_grant` (an unknown code, or a code of
+  another client), or `:unauthorized_client` (the app is no longer
+  `native`).
   """
   def poll(device_code, client_id) when is_binary(device_code) and is_binary(client_id) do
     request =
@@ -201,6 +208,7 @@ defmodule You.DeviceAuthorizations do
 
     cond do
       is_nil(request) or request.app.slug != client_id -> {:error, :invalid_grant}
+      not App.native?(request.app) -> {:error, :unauthorized_client}
       DateTime.compare(request.expires_at, now()) != :gt -> finish(request, :expired_token)
       request.status == :denied -> finish(request, :access_denied)
       request.status == :approved -> redeem(request)
