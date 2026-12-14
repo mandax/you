@@ -339,6 +339,9 @@ defmodule YouWeb.OIDCController do
   # tokens of its public (PKCE) exchanges. `OIDC.revoke/3` decides which
   # tokens a public client can revoke.
   # An unknown `client_id` revokes nothing, with the answer of a known one.
+  # An empty one is no client at all.
+  defp public_revoking_client(""), do: {:error, :invalid_client}
+
   defp public_revoking_client(client_id) when is_binary(client_id) do
     case Admin.get_app_by_slug(client_id) do
       %Admin.App{slug: slug} -> {:ok, slug, :public}

@@ -1101,6 +1101,19 @@ defmodule YouWeb.OIDCControllerTest do
                |> json_response(401)
     end
 
+    test "an empty client_id gets invalid_client, in the body and in Basic", %{conn: conn} do
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> post(~p"/oauth/revoke", client_id: "", token: "whatever")
+               |> json_response(401)
+
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> put_req_header("authorization", "Basic " <> Base.encode64(":"))
+               |> post(~p"/oauth/revoke", token: "whatever")
+               |> json_response(401)
+    end
+
     test "a request with no client_id gets invalid_client", %{conn: conn} do
       assert %{"error" => "invalid_client"} =
                conn
