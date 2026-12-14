@@ -38,8 +38,10 @@ of them at once.
   `client_id` alone: a native app, or a web app after a PKCE exchange with
   no secret. A native app revokes its refresh tokens and JWTs. A web app
   with no secret revokes only the refresh tokens of its public exchanges:
-  never a refresh token that needs the secret, and never a JWT. `/oauth/revoke` now also
-  revokes refresh tokens.
+  never a refresh token that needs the secret, and never a JWT. A
+  `client_id` with no secret that names no app gets the same 200, so the
+  answer does not tell which slugs exist. `/oauth/revoke` now also revokes
+  refresh tokens.
   The discovery document lists `revocation_endpoint_auth_methods_supported`.
 
 ### Changed
@@ -54,11 +56,19 @@ of them at once.
   button "Change to web app", `PATCH /api/v1/apps/:id` with
   `application_type=web`, and a config bundle import make the secret. The
   console and the API show it one time. Other updates refuse the change.
-  The bundle preview marks such an app as privileged (`creates_secret`).
+  The bundle preview marks such an app, and each new web app, as privileged
+  (`creates_secret`). When the change also updates other fields, the audit
+  trail gets `update_app` too.
 - The summary of a config bundle import names each app that got a new
   client secret (`rotate_secrets`): a new web app, or a native app that
   becomes web. The bundle carries no secret, so rotate the secret of each
-  of these apps after the import.
+  of these apps after the import. The preview names them too, in the
+  console, the mix task, the release task and the API.
+- The refresh tokens of `You.IAM.Server` (the in-process code exchange and
+  the headless grants) record how the client authenticates: public for a
+  native app, confidential for any other app. A native app can refresh and
+  revoke them with its `client_id`. A public revoke also takes a native
+  token that records nothing.
 - A code exchange with the `client_id` of another app gets `invalid_grant`,
   and the code stays valid for its own app. Before, the wrong client used
   up the code.
