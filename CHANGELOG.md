@@ -11,6 +11,14 @@ of them at once.
 
 ## Unreleased
 
+### Requires your attention
+
+- **A public code exchange must send `client_id`.** An SPA or a mobile app
+  that exchanges its code with the PKCE `code_verifier` and no secret must
+  now also send its `client_id` (RFC 6749 section 4.1.3). A request with a
+  verifier and no `client_id` gets `400 invalid_request`, and the code
+  stays unused. Add `client_id` to the exchange request before you upgrade.
+
 ### Added
 
 - **Native apps (RFC 8252).** An app can have the application type `native`:
@@ -40,6 +48,12 @@ of them at once.
   With a `client_id` alone, the new tokens name no app.
 - `POST /oauth/device_authorization` reads the client from HTTP Basic too,
   the same as the token endpoint.
+- A public refresh token records the application type of its app. After an
+  admin changes a native app to `web`, its old tokens no longer refresh with
+  a `client_id` alone.
+- One loopback address belongs to one app: a web app with a loopback
+  callback (for example `http://127.0.0.1:8080/cb`) and a native app with
+  the same loopback form (`http://127.0.0.1/cb`) cannot both exist.
 
 - Each JWT that You issues for an app now carries the RFC 9068 `client_id`
   claim with the app slug. `client_id` is now a reserved claim name: an app
@@ -84,8 +98,11 @@ of them at once.
   redirects. You now adds `code`, `state` and `error` to the query of the
   callback, and keeps each pair of that query as it is (no decode, no
   re-encode), so a bad percent-encoding in a callback causes no error.
-- The sign-up and password-reset emails now carry the `code_challenge` and
-  the `state` of the app flow, the same as the magic link. Before, a link
+- The sign-up and password-reset emails, the Sign up and Forgot password
+  links, and the links back to the login page now carry the
+  `code_challenge` and the `state` of the app flow, the same as the magic
+  link. A request that repeats the `callback_url` of the session continues
+  that flow. Before, a link
   that the user opened in another browser lost them.
 
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
