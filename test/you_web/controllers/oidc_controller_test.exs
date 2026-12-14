@@ -1079,10 +1079,32 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(token)
     end
 
-    test "an unknown client gets invalid_client", %{conn: conn} do
+    test "an unknown client_id with no secret gets the same 200 as a known one", %{
+      conn: conn,
+      native: native
+    } do
+      for client_id <- ["no-such-app", native.slug] do
+        assert conn
+               |> post(~p"/oauth/revoke", client_id: client_id, token: "whatever")
+               |> json_response(200) == %{}
+      end
+    end
+
+    test "an unknown client_id with a secret still gets invalid_client", %{conn: conn} do
       assert %{"error" => "invalid_client"} =
                conn
-               |> post(~p"/oauth/revoke", client_id: "no-such-app", token: "whatever")
+               |> post(~p"/oauth/revoke",
+                 client_id: "no-such-app",
+                 client_secret: "whatever",
+                 token: "whatever"
+               )
+               |> json_response(401)
+    end
+
+    test "a request with no client_id gets invalid_client", %{conn: conn} do
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> post(~p"/oauth/revoke", token: "whatever")
                |> json_response(401)
     end
   end
