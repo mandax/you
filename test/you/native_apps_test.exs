@@ -51,7 +51,9 @@ defmodule You.NativeAppsTest do
           "http://127.0.0.1:0/cb",
           "http://127.0.0.1:65536/cb",
           "http://127.0.0.1:08080/cb",
-          "http://[::1]:x/cb"
+          "http://[::1]:x/cb",
+          "http://[::1]x/cb",
+          "http://[127.0.0.1]/cb"
         ] do
       assert Admin.App.loopback_form(url) == :error, url
     end

@@ -194,19 +194,38 @@ defmodule You.Admin.App do
   end
 
   # `URI.parse/1` reads `127.0.0.1:abc.evil.com` as the host `127.0.0.1` on
-  # port 80. Thus the authority must be exactly the host, or the host and a
-  # port from 1 to 65535 with no leading zero.
-  @loopback_authority ~r/\A(?:127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?\z/
-
+  # port 80. Thus the authority must be exactly a host of @loopback_hosts (an
+  # IPv6 host in brackets), with an optional port from 1 to 65535 and no
+  # leading zero.
   defp loopback_authority?(authority) when is_binary(authority) do
-    case Regex.run(@loopback_authority, authority) do
-      [_authority] -> true
-      [_authority, port] -> String.to_integer(port) <= 65_535
-      nil -> false
+    case split_authority(authority) do
+      {host, port} -> host in @loopback_hosts and loopback_port?(port)
+      :error -> false
     end
   end
 
   defp loopback_authority?(_authority), do: false
+
+  defp split_authority("[" <> rest) do
+    case String.split(rest, "]", parts: 2) do
+      [host, port] -> if String.contains?(host, ":"), do: {host, port}, else: :error
+      [_host] -> :error
+    end
+  end
+
+  defp split_authority(authority) do
+    case String.split(authority, ":", parts: 2) do
+      [host] -> {host, ""}
+      [host, port] -> {host, ":" <> port}
+    end
+  end
+
+  defp loopback_port?(""), do: true
+
+  defp loopback_port?(":" <> port),
+    do: port =~ ~r/\A[1-9][0-9]{0,4}\z/ and String.to_integer(port) <= 65_535
+
+  defp loopback_port?(_port), do: false
 
   defp loopback_url(uri) do
     URI.to_string(%URI{
