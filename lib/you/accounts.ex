@@ -707,8 +707,9 @@ defmodule You.Accounts do
     * `:confidential` (the client proved its secret): a token of its app, or
       a token with no app (from before refresh tokens named their app).
     * `:public` (`client_id` only): a token of its app from a public (PKCE)
-      exchange. Never a token that needs the secret to refresh, and never a
-      token with no app.
+      exchange, or a token of a native app that records no `client_auth`
+      (from before You recorded it on each path). Never a token that needs
+      the secret to refresh, and never a token with no app.
 
   An unknown, expired or foreign token changes nothing. Always returns `:ok`.
   """
@@ -728,8 +729,13 @@ defmodule You.Accounts do
 
   defp revocable?(meta, client_id, :confidential), do: meta["app"] in [client_id, nil]
 
-  defp revocable?(meta, client_id, :public),
-    do: meta["app"] == client_id and meta["client_auth"] == "public"
+  # A native token with no client_auth comes from before You recorded it on
+  # each path. A native app has no secret, so its tokens are public.
+  defp revocable?(meta, client_id, :public) do
+    meta["app"] == client_id and
+      (meta["client_auth"] == "public" or
+         (is_nil(meta["client_auth"]) and app_type(client_id) == "native"))
+  end
 
   defp fetch_refresh_token(token) do
     case UserToken.verify_refresh_token_query(token) do
