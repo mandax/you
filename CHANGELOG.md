@@ -13,13 +13,13 @@ of them at once.
 
 ### Requires your attention
 
-- **A refresh token with no app needs the client secret.** A refresh token
-  from before refresh tokens named their app refreshes only for a client
-  that sends its `client_secret`, and the new token then belongs to that
-  app. A refresh with no client, or with a `client_id` alone, gets
-  `invalid_grant`, and the user signs in again. The in-process refresh of
-  `You.IAM.Server` still rotates such a token: its trusted caller acts as
-  the confidential client.
+- **A refresh token with no app works only through `You.IAM.Server`.** A
+  refresh token from before refresh tokens named their app gets
+  `invalid_grant` from `/oauth/token` for each client, also one that sends
+  its `client_secret`: the user never chose that app. Users of an HTTP
+  client sign in again. The in-process refresh of `You.IAM.Server` still
+  rotates such a token, and the chain stays without an app. The in-process
+  code exchange now refuses a code with no app (`{:error, :no_app}`).
 
 - **A public code exchange must send `client_id`.** An SPA or a mobile app
   that exchanges its code with the PKCE `code_verifier` and no secret must
@@ -77,8 +77,8 @@ of them at once.
   console, the mix task, the release task and the API.
 - The refresh tokens of `You.IAM.Server` (the in-process code exchange and
   the headless grants) record how the client authenticates: public for a
-  native app, confidential for any other app, because the trusted
-  in-process caller acts as the confidential client. A native app can
+  native app, and confidential for any other app, because the trusted
+  in-process caller acts as its confidential client. A native app can
   refresh and revoke them with its `client_id`. A token that records
   nothing is never public, and each rotation records the client that the
   check allowed.
@@ -88,10 +88,6 @@ of them at once.
 - A code exchange with the `client_id` of another app gets `invalid_grant`,
   and the code stays valid for its own app. Before, the wrong client used
   up the code.
-- A refresh token with no app (from before this release) belongs to the
-  first client that refreshes it with its secret: the new tokens carry the
-  claims of that app (`aud`, `client_id`, roles), and no other app can use
-  the chain.
 - `POST /oauth/device_authorization` reads the client from HTTP Basic too,
   the same as the token endpoint.
 - A public refresh token records the application type of its app. After an
@@ -118,9 +114,7 @@ of them at once.
   enough. Before, a request with no
   client, or with the `client_id` of a web app and no secret, got new
   tokens. A refused request leaves the refresh token valid for its own app.
-  A refresh token with no app now refreshes only for a client that proves
-  its secret. Check that each app sends its credentials on the refresh
-  request.
+  Check that each app sends its credentials on the refresh request.
 - An empty `client_secret` (in the body, or HTTP Basic with an empty
   password) now counts as absent on `/oauth/token` and `/oauth/revoke`
   (RFC 6749 section 2.3.1). A native app then takes the public path. A web
