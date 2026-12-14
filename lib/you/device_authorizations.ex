@@ -43,6 +43,7 @@ defmodule You.DeviceAuthorizations do
   @device_code_bytes 32
   @default_scopes ["email"]
   @cleanup_grace 3_600
+  @insert_attempts 3
 
   @doc "How long a request lives, in seconds."
   def expires_in, do: @expires_in
@@ -56,27 +57,43 @@ defmodule You.DeviceAuthorizations do
   `scope` is the space-separated scope parameter, or `nil` for the default
   (`email`), the same as the authorization-code flow.
 
+  A new user code can be equal to the code of a live request. Then the unique
+  index refuses the row, and `start/3` tries a new code, at most
+  #{@insert_attempts} times. The option `:user_code` replaces the code generator (a 0-arity
+  function). Only tests use it.
+
   Returns `{:ok, %{device_code:, user_code:, expires_in:, interval:, app:}}`,
-  `{:error, :invalid_client}` for an unknown client, or
-  `{:error, :unauthorized_client}` for an app that is not `native`.
+  `{:error, :invalid_client}` for an unknown client,
+  `{:error, :unauthorized_client}` for an app that is not `native`, or
+  `{:error, :user_code_unavailable}` when each try gives a code in use.
   """
-  def start(client_id, scope) when is_binary(client_id) do
+  def start(client_id, scope, opts \\ [])
+
+  def start(client_id, scope, opts) when is_binary(client_id) do
     case Repo.get_by(App, slug: client_id) do
-      %App{application_type: :native} = app -> insert_request(app, parse_scopes(scope))
-      %App{} -> {:error, :unauthorized_client}
-      nil -> {:error, :invalid_client}
+      %App{application_type: :native} = app ->
+        user_code = Keyword.get(opts, :user_code, &random_user_code/0)
+        insert_request(app, parse_scopes(scope), user_code, @insert_attempts)
+
+      %App{} ->
+        {:error, :unauthorized_client}
+
+      nil ->
+        {:error, :invalid_client}
     end
   end
 
-  def start(_client_id, _scope), do: {:error, :invalid_client}
+  def start(_client_id, _scope, _opts), do: {:error, :invalid_client}
 
-  defp insert_request(app, scopes) do
+  defp insert_request(_app, _scopes, _user_code, 0), do: {:error, :user_code_unavailable}
+
+  defp insert_request(app, scopes, user_code, attempts) do
     device_code = random_device_code()
-    user_code = random_user_code()
+    code = user_code.()
 
     %{
       device_code_hash: hash(device_code),
-      user_code_hash: hash(user_code),
+      user_code_hash: hash(code),
       app_id: app.id,
       scopes: scopes,
       interval: @interval,
@@ -89,14 +106,14 @@ defmodule You.DeviceAuthorizations do
         {:ok,
          %{
            device_code: device_code,
-           user_code: format_user_code(user_code),
+           user_code: format_user_code(code),
            expires_in: @expires_in,
            interval: @interval,
            app: app
          }}
 
-      {:error, changeset} ->
-        {:error, changeset}
+      {:error, _changeset} ->
+        insert_request(app, scopes, user_code, attempts - 1)
     end
   end
 
@@ -260,7 +277,7 @@ defmodule You.DeviceAuthorizations do
 
   # Rejection sampling over strong random bytes: a byte below 240 (12 times
   # the alphabet size) maps to a letter with no bias.
-  defp random_user_code(acc \\ "")
+  defp random_user_code, do: random_user_code("")
 
   defp random_user_code(acc) when byte_size(acc) == @user_code_length, do: acc
 

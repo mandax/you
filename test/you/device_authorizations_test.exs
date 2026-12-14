@@ -45,6 +45,23 @@ defmodule You.DeviceAuthorizationsTest do
       assert row.device_code_hash == :crypto.hash(:sha256, device_code)
     end
 
+    test "takes a new user code when the first one is in use" do
+      codes = fn list ->
+        agent = start_supervised!({Agent, fn -> list end}, id: make_ref())
+        fn -> Agent.get_and_update(agent, fn [code | rest] -> {code, rest} end) end
+      end
+
+      {:ok, _} = DeviceAuthorizations.start("example-cli", nil, user_code: codes.(["BCDFGHJK"]))
+
+      assert {:ok, %{user_code: "CDFG-HJKL"}} =
+               DeviceAuthorizations.start("example-cli", nil,
+                 user_code: codes.(["BCDFGHJK", "CDFGHJKL"])
+               )
+
+      assert DeviceAuthorizations.start("example-cli", nil, user_code: fn -> "BCDFGHJK" end) ==
+               {:error, :user_code_unavailable}
+    end
+
     test "refuses a web app and an unknown client" do
       {:ok, _app, _secret} =
         Admin.create_app(%{slug: "web", name: "Web", callback_url: "https://example.com/cb"})

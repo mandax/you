@@ -188,6 +188,14 @@ defmodule YouWeb.OIDCController do
           error: "unauthorized_client",
           error_description: "Only a native app can use the device authorization grant."
         })
+
+      {:error, _reason} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> json(%{
+          error: "temporarily_unavailable",
+          error_description: "No free user code. Try again."
+        })
     end
   end
 
