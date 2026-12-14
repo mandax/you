@@ -62,6 +62,26 @@ defmodule You.DeviceAuthorizationsTest do
                {:error, :user_code_unavailable}
     end
 
+    test "retries only on a used device code or user code" do
+      {:ok, _} = DeviceAuthorizations.start("example-cli", nil, user_code: fn -> "BCDFGHJK" end)
+      [row] = Repo.all(DeviceAuthorization)
+
+      attrs = %{
+        device_code_hash: :crypto.hash(:sha256, "another device code"),
+        user_code_hash: row.user_code_hash,
+        app_id: row.app_id,
+        scopes: ["email"],
+        interval: 10,
+        expires_at: row.expires_at
+      }
+
+      {:error, used} = attrs |> DeviceAuthorization.create_changeset() |> Repo.insert()
+      assert DeviceAuthorizations.code_in_use?(used)
+
+      not_valid = attrs |> Map.delete(:scopes) |> DeviceAuthorization.create_changeset()
+      refute DeviceAuthorizations.code_in_use?(not_valid)
+    end
+
     test "refuses a web app and an unknown client" do
       {:ok, _app, _secret} =
         Admin.create_app(%{slug: "web", name: "Web", callback_url: "https://example.com/cb"})
