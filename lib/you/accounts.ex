@@ -746,8 +746,10 @@ defmodule You.Accounts do
 
   defp revocable?(meta, client_id, :confidential), do: meta["app"] in [client_id, nil]
 
+  # The app-type check of public_token?/2 is for refresh only: a revoke
+  # gives the caller nothing, so a public token of its app is enough.
   defp revocable?(meta, client_id, :public),
-    do: meta["app"] == client_id and public_token?(meta, client_id)
+    do: meta["app"] == client_id and meta["client_auth"] == "public"
 
   defp fetch_refresh_token(token) do
     case UserToken.verify_refresh_token_query(token) do

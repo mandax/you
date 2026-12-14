@@ -1065,6 +1065,32 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _claims} = JWT.verify(confidential_access)
     end
 
+    test "a public revoke takes the public tokens of a web app that became native", %{
+      conn: conn,
+      user: user
+    } do
+      {app, _secret} = app_fixture()
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      %{"refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+        |> json_response(200)
+
+      {:ok, _native} =
+        Admin.update_app(app, %{
+          application_type: "native",
+          callback_url: "http://127.0.0.1/became"
+        })
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, token: refresh)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+    end
+
     test "a web app with no secret never revokes a confidential refresh token", %{
       conn: conn,
       user: user
