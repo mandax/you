@@ -66,4 +66,45 @@ defmodule YouWeb.OAuthFlowTest do
     assert redirected_to(conn) == ~p"/users/dashboard"
     assert get_session(conn, :user_token)
   end
+
+  describe "a callback with a query" do
+    @query_cb "https://app.example.com/cb?tenant=a"
+
+    setup do
+      {:ok, _app, _secret} =
+        You.Admin.create_app(%{slug: "app2", name: "App Two", callback_url: @query_cb})
+
+      :ok
+    end
+
+    test "a code keeps the query of the callback", %{conn: conn, user: user} do
+      location =
+        conn
+        |> init_test_session(callback_url: @query_cb, scopes: ["email"], state: "s1")
+        |> OAuthFlow.complete_login(user)
+        |> redirected_to()
+
+      assert_query(location, %{"tenant" => "a", "state" => "s1"}, ["code"])
+    end
+
+    test "an error keeps the query of the callback", %{conn: conn} do
+      location =
+        conn
+        |> init_test_session(%{})
+        |> OAuthFlow.redirect_with_error(@query_cb, "invalid_request", "No.", "s2")
+        |> redirected_to()
+
+      expected = %{"tenant" => "a", "error" => "invalid_request", "state" => "s2"}
+      assert_query(location, expected, [])
+    end
+  end
+
+  defp assert_query(location, expected, present) do
+    uri = URI.parse(location)
+    assert "#{uri.scheme}://#{uri.host}#{uri.path}" == "https://app.example.com/cb"
+    refute uri.query =~ "?"
+    query = URI.decode_query(uri.query)
+    assert Map.take(query, Map.keys(expected)) == expected
+    for key <- present, do: assert(Map.has_key?(query, key))
+  end
 end

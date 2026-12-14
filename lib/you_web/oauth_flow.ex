@@ -158,12 +158,30 @@ defmodule YouWeb.OAuthFlow do
   URL that `You.Admin.lookup_app_by_callback/1` accepts.
   """
   def redirect_with_error(conn, callback_url, error, description, state) do
+    params =
+      Enum.reject([error: error, error_description: description, state: state], fn {_key, value} ->
+        is_nil(value)
+      end)
+
+    redirect(conn, external: with_params(callback_url, params))
+  end
+
+  # Adds `params` to the query of `callback_url` (RFC 6749 section 3.1.2: the
+  # client query stays). A param of the same name replaces the value of the
+  # callback.
+  defp with_params(callback_url, params) do
+    uri = URI.parse(callback_url)
+    existing = if uri.query, do: URI.decode_query(uri.query), else: %{}
+    keys = Enum.map(params, fn {key, _value} -> Atom.to_string(key) end)
+
     query =
-      [error: error, error_description: description, state: state]
-      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+      existing
+      |> Map.drop(keys)
+      |> Enum.to_list()
+      |> Kernel.++(params)
       |> URI.encode_query()
 
-    redirect(conn, external: "#{callback_url}?#{query}")
+    URI.to_string(%{uri | query: query})
   end
 
   defp pkce_satisfied(%You.Admin.App{application_type: :native}, challenge)
@@ -206,15 +224,11 @@ defmodule YouWeb.OAuthFlow do
   (anti-fixation) before this runs, which wipes it; callers capture it first.
   """
   def redirect_with_code(conn, callback_url, code, state) do
-    query =
-      case state do
-        nil -> URI.encode_query(code: code)
-        state -> URI.encode_query(code: code, state: state)
-      end
+    params = if state, do: [code: code, state: state], else: [code: code]
 
     conn
     |> clear_flow()
-    |> redirect(external: "#{callback_url}?#{query}")
+    |> redirect(external: with_params(callback_url, params))
   end
 
   defp clear_flow(conn) do
