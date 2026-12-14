@@ -60,6 +60,14 @@ defmodule YouWeb.DeviceControllerTest do
       assert poll(started) == {:error, :access_denied}
     end
 
+    test "answers a code that is not a string with the form", %{conn: conn} do
+      assert conn |> post(~p"/device", device: %{user_code: ["x"]}) |> html_response(200)
+
+      assert conn
+             |> post(~p"/device/decision", user_code: %{"a" => "b"}, decision: "approve")
+             |> html_response(200)
+    end
+
     test "refuses an unknown code", %{conn: conn} do
       conn = post(conn, ~p"/device", device: %{user_code: "BCDF-GHJK"})
       assert html_response(conn, 422) =~ "not valid"

@@ -13,11 +13,12 @@ defmodule YouWeb.DeviceController do
 
   alias You.DeviceAuthorizations
 
-  def new(conn, params) do
-    render_form(conn, params["user_code"] || "", nil)
-  end
+  def new(conn, %{"user_code" => user_code}) when is_binary(user_code),
+    do: render_form(conn, user_code, nil)
 
-  def confirm(conn, %{"device" => %{"user_code" => user_code}}) do
+  def new(conn, _params), do: render_form(conn, "", nil)
+
+  def confirm(conn, %{"device" => %{"user_code" => user_code}}) when is_binary(user_code) do
     case DeviceAuthorizations.fetch_pending(user_code) do
       {:ok, request} ->
         render(conn, :confirm,
@@ -34,7 +35,7 @@ defmodule YouWeb.DeviceController do
   def confirm(conn, _params), do: render_form(conn, "", nil)
 
   def decide(conn, %{"user_code" => user_code, "decision" => decision})
-      when decision in ["approve", "deny"] do
+      when is_binary(user_code) and decision in ["approve", "deny"] do
     with {:ok, request} <- DeviceAuthorizations.fetch_pending(user_code),
          {:ok, request} <- apply_decision(request, decision, conn.assigns.current_scope.user) do
       render(conn, :done, approved: decision == "approve", app_name: request.app.name)
