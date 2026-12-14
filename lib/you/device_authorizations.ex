@@ -42,6 +42,7 @@ defmodule You.DeviceAuthorizations do
   @user_code_length 8
   @device_code_bytes 32
   @default_scopes ["email"]
+  @cleanup_grace 3_600
 
   @doc "How long a request lives, in seconds."
   def expires_in, do: @expires_in
@@ -233,10 +234,16 @@ defmodule You.DeviceAuthorizations do
   end
 
   @doc """
-  Deletes the expired requests. Called from `You.Accounts.JtiCleanup`.
+  Deletes the requests that expired more than one hour ago. Called from
+  `You.Accounts.JtiCleanup`.
+
+  The grace period keeps a recently expired row, so that a late poll gets
+  `expired_token` and not `invalid_grant`, and the app knows that it must
+  start a new request.
   """
   def cleanup_expired do
-    Repo.delete_all(from r in DeviceAuthorization, where: r.expires_at <= ^now())
+    cutoff = DateTime.add(now(), -@cleanup_grace, :second)
+    Repo.delete_all(from r in DeviceAuthorization, where: r.expires_at <= ^cutoff)
   end
 
   defp parse_scopes(scope) when is_binary(scope) do

@@ -133,14 +133,22 @@ defmodule You.DeviceAuthorizationsTest do
     end
   end
 
-  test "cleanup_expired/0 deletes only expired requests" do
+  test "cleanup_expired/0 keeps a request for one hour after its expiry" do
+    {late, _request} = started()
     started()
-    started()
-    past = DateTime.add(DateTime.utc_now(), -1, :second) |> DateTime.truncate(:second)
-    id = Repo.one!(from r in DeviceAuthorization, select: min(r.id))
-    Repo.update_all(from(r in DeviceAuthorization, where: r.id == ^id), set: [expires_at: past])
+
+    expire = fn id, seconds_ago ->
+      at = DateTime.add(DateTime.utc_now(), -seconds_ago, :second) |> DateTime.truncate(:second)
+      Repo.update_all(from(r in DeviceAuthorization, where: r.id == ^id), set: [expires_at: at])
+    end
+
+    [first, second] = Repo.all(from r in DeviceAuthorization, order_by: r.id, select: r.id)
+    expire.(first, 60)
+    expire.(second, 3_601)
 
     assert {1, _} = DeviceAuthorizations.cleanup_expired()
-    assert Repo.aggregate(DeviceAuthorization, :count) == 1
+
+    assert DeviceAuthorizations.poll(late.device_code, "example-cli") ==
+             {:error, :expired_token}
   end
 end
