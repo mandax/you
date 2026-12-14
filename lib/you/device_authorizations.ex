@@ -288,8 +288,8 @@ defmodule You.DeviceAuthorizations do
     do: @device_code_bytes |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
 
   # Each letter comes from one strong random byte. A byte below 240 (12 times
-  # the alphabet size) gives a letter with no bias. A byte of 240 or more is
-  # discarded, and the function takes a new byte.
+  # the alphabet size) gives a letter with no bias. The function discards a
+  # byte of 240 or more and takes a new byte.
   defp random_user_code, do: random_user_code("")
 
   defp random_user_code(acc) when byte_size(acc) == @user_code_length, do: acc

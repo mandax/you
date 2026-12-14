@@ -101,9 +101,17 @@ secret. A code minted for one app cannot be redeemed by another: a mismatched
 `client_id` fails with `invalid_grant`.
 
 The **refresh_token grant** is also supported: POST the `refresh_token` to
-`/oauth/token` to obtain a new access token without involving the user. Client
-credentials are optional there, but when sent they must be valid and must match
-the app the refresh token was issued for.
+`/oauth/token` to get a new access token with no action from the user. A
+refresh token belongs to the app that got it, and only that app can use it:
+
+- A web app sends its client credentials (HTTP Basic or the body).
+- A native app sends its `client_id` (section 1.6).
+- A request with no client, with another client, or with the `client_id` of a
+  web app and no secret gets `invalid_grant`. The refresh token stays valid
+  for its own app.
+
+A refresh token from before this release names no app. Any caller can use it,
+as before.
 
 ### 1.4 Verifying the JWT locally, with no call to You
 
