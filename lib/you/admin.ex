@@ -343,6 +343,9 @@ defmodule You.Admin do
   """
   def get_app!(id), do: Repo.get!(App, id)
 
+  @doc "Fetches a single app by id, or nil when it does not exist."
+  def get_app(id), do: Repo.get(App, id)
+
   @doc """
   Fetches a single app by slug (its client_id), raising if it does not exist.
   """

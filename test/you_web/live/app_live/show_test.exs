@@ -83,6 +83,21 @@ defmodule YouWeb.AppLive.ShowTest do
     refute lv |> element("#app-secret") |> render() =~ "Copy secret"
   end
 
+  test "Change to web app for an app that another admin deleted shows an error", %{conn: conn} do
+    {:ok, app, nil} =
+      Admin.create_app(%{
+        slug: "gone-cli",
+        name: "Gone CLI",
+        callback_url: "http://127.0.0.1/gone",
+        application_type: "native"
+      })
+
+    {:ok, lv, _html} = live(conn, ~p"/console/apps/#{app.slug}/credentials")
+    {:ok, _app} = Admin.delete_app(app)
+
+    assert lv |> element("#convert-to-web") |> render_click() =~ "no longer exists"
+  end
+
   test "a native app becomes web from the credentials tab and shows its new secret one time",
        %{conn: conn} do
     {:ok, app, nil} =
