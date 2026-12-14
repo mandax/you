@@ -594,13 +594,48 @@ defmodule You.Accounts do
   `{:ok, user, scopes, new_token, app_slug}` or `{:error, :invalid}`.
   """
   def rotate_refresh_token(token) when is_binary(token) do
+    rotate_refresh_token_if(token, fn _app_slug -> true end)
+  end
+
+  @doc """
+  Rotates a refresh token for the client `client_id` (nil when the caller
+  does not identify a client). A token with an app goes only to that app. A
+  token with no app (from before refresh tokens named their app) goes to any
+  caller.
+
+  You checks the client before the rotation, so a refused request leaves the
+  token valid. Returns the result of `rotate_refresh_token/1`, or
+  `{:error, :client_mismatch}`.
+  """
+  def rotate_refresh_token(token, client_id) when is_binary(token) do
+    rotate_refresh_token_if(token, fn app_slug -> is_nil(app_slug) or app_slug == client_id end)
+  end
+
+  # The check and the delete are in one transaction, and the delete must
+  # change one row. Thus two calls with the same token cannot both pass.
+  defp rotate_refresh_token_if(token, allowed?) do
     with {:ok, query} <- UserToken.verify_refresh_token_query(token),
          {user, old_token} <- Repo.one(query) do
       meta = parse_meta(old_token.meta)
       scopes = meta["scopes"] || ["email"]
       app_slug = meta["app"]
-      Repo.delete!(old_token)
-      {:ok, user, scopes, create_refresh_token(user, scopes, app_slug), app_slug}
+
+      Repo.transaction(fn ->
+        cond do
+          not allowed?.(app_slug) ->
+            Repo.rollback(:client_mismatch)
+
+          Repo.delete_all(from(t in UserToken, where: t.id == ^old_token.id)) != {1, nil} ->
+            Repo.rollback(:invalid)
+
+          true ->
+            {user, scopes, create_refresh_token(user, scopes, app_slug), app_slug}
+        end
+      end)
+      |> case do
+        {:ok, {user, scopes, new_token, app_slug}} -> {:ok, user, scopes, new_token, app_slug}
+        {:error, reason} -> {:error, reason}
+      end
     else
       _ -> {:error, :invalid}
     end

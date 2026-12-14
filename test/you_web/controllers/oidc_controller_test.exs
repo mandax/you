@@ -480,6 +480,29 @@ defmodule YouWeb.OIDCControllerTest do
       assert %{"error" => "invalid_grant"} = json_response(conn, 400)
     end
 
+    test "a refused refresh request leaves the token valid for its own client", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+      {other, other_secret} = app_fixture()
+      refresh = %{grant_type: "refresh_token", refresh_token: first["refresh_token"]}
+
+      for client <- [
+            %{},
+            %{client_id: first["app"].slug},
+            %{client_id: other.slug, client_secret: other_secret}
+          ] do
+        assert %{"error" => "invalid_grant"} =
+                 json_response(post(conn, ~p"/oauth/token", Map.merge(refresh, client)), 400)
+      end
+
+      own = %{client_id: first["app"].slug, client_secret: first["secret"]}
+
+      assert %{"refresh_token" => _} =
+               json_response(post(conn, ~p"/oauth/token", Map.merge(refresh, own)), 200)
+    end
+
     test "a refresh token with no app still works without a client", %{conn: conn, user: user} do
       unbound = Accounts.create_refresh_token(user, ["email"])
 
