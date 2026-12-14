@@ -428,9 +428,9 @@ defmodule You.Admin.App do
     )
   end
 
-  # A native app registers its loopback callback; You stores the loopback
-  # form, so the unique index on `callback_url` also stops two native apps
-  # from sharing one callback when the port is ignored.
+  # A native app registers a loopback callback. You stores the loopback form
+  # of the URL, with no port. Thus the unique index on `callback_url` also
+  # stops two native apps that have the same host and path.
   defp validate_native_callback(changeset) do
     with :native <- get_field(changeset, :application_type),
          url when is_binary(url) <- get_field(changeset, :callback_url),

@@ -38,8 +38,8 @@ defmodule You.IAM.Claims do
     Map.merge(custom_claims(app_slug), issued)
   end
 
-  # RFC 9068 section 2.2: `client_id` names the app that the token was issued
-  # to. Revocation (`You.OIDC.revoke/3`) uses it, so that one client cannot
+  # RFC 9068 section 2.2: `client_id` names the app that got the token.
+  # Revocation (`You.OIDC.revoke/3`) uses it, so that one client cannot
   # revoke the token of another.
   defp put_client_id(claims, app_slug) when is_binary(app_slug),
     do: Map.put(claims, :client_id, app_slug)

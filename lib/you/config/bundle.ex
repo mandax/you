@@ -339,8 +339,8 @@ defmodule You.Config.Bundle do
   end
 
   # A native app stores its callback in the loopback form
-  # (`App.loopback_form/1`), so the bundle value is compared in that form too:
-  # the same callback on another port is no change.
+  # (`App.loopback_form/1`). Thus the preview compares the bundle value in
+  # that form too: the same callback on another port is no change.
   defp loopback_callback(%{"callback_url" => url} = attrs, app) when is_binary(url) do
     type = to_string(Map.get(attrs, "application_type", app.application_type))
 

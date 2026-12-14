@@ -252,9 +252,9 @@ defmodule YouWeb.OIDCController do
       in the body, as for introspection.
     * A public client (a `native` app) sends `client_id` alone.
 
-  A client revokes only the tokens that were issued to it. Per the spec the
-  response is always 200 for an authenticated client, also when the token is
-  unknown, malformed, already revoked, or issued to another client.
+  A client revokes only its own tokens. The spec makes the response 200 for
+  each authenticated client, also when the token is unknown, malformed,
+  already revoked, or the token of another client.
   """
   def revoke(conn, params) do
     case revoking_client(params) do
