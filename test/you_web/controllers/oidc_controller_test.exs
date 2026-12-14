@@ -817,18 +817,33 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:error, :revoked} = JWT.verify(access)
     end
 
-    test "an empty client_secret fails as a confidential client", %{
+    test "an empty client_secret counts as absent (RFC 6749 section 2.3.1)", %{
       conn: conn,
       user: user,
       native: native
     } do
-      %{"refresh_token" => refresh} = native_tokens(user, native)
+      %{"access_token" => access, "refresh_token" => refresh} = native_tokens(user, native)
 
-      conn =
-        post(conn, ~p"/oauth/revoke", client_id: native.slug, client_secret: "", token: refresh)
+      conn
+      |> post(~p"/oauth/revoke", client_id: native.slug, client_secret: "", token: refresh)
+      |> json_response(200)
+
+      conn
+      |> put_req_header("authorization", Plug.BasicAuth.encode_basic_auth(native.slug, ""))
+      |> post(~p"/oauth/revoke", token: access)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+      assert {:error, :revoked} = JWT.verify(access)
+    end
+
+    test "a web app with an empty client_secret still fails", %{conn: conn, user: user} do
+      {app, _secret} = app_fixture()
+      token = Accounts.create_refresh_token(user, ["email"], app.slug)
+
+      conn = post(conn, ~p"/oauth/revoke", client_id: app.slug, client_secret: "", token: token)
 
       assert %{"error" => "invalid_client"} = json_response(conn, 401)
-      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(refresh)
     end
 
     test "never revokes the tokens of another client", %{

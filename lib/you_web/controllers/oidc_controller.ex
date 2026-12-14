@@ -137,8 +137,14 @@ defmodule YouWeb.OIDCController do
       {:ok, app} ->
         exchange_auth_code(conn, code, verifier, app.slug, true)
 
+      {:public, client_id} when is_binary(verifier) ->
+        exchange_auth_code(conn, code, verifier, client_id, false)
+
       :none when is_binary(verifier) ->
         exchange_auth_code(conn, code, verifier, params["client_id"], false)
+
+      {:public, _client_id} ->
+        exchange_failure(conn, :no_client_auth)
 
       :none ->
         exchange_failure(conn, :no_client_auth)
@@ -257,7 +263,7 @@ defmodule YouWeb.OIDCController do
   already revoked, or the token of another client.
   """
   def revoke(conn, params) do
-    case revoking_client(params) do
+    case revoking_client(conn, params) do
       {:ok, client_id, kind} ->
         OIDC.revoke(params["token"], client_id, kind)
         json(conn, %{})
@@ -269,13 +275,22 @@ defmodule YouWeb.OIDCController do
     end
   end
 
-  defp revoking_client(%{"client_secret" => secret} = params) do
-    with {:ok, app} <- OIDC.authenticate_client(params["client_id"], secret),
-         do: {:ok, app.slug, :confidential}
+  defp revoking_client(conn, params) do
+    case presented_credentials(conn, params) do
+      {:public, client_id} ->
+        public_revoking_client(client_id)
+
+      {client_id, secret} ->
+        with {:ok, app} <- OIDC.authenticate_client(client_id, secret),
+             do: {:ok, app.slug, :confidential}
+
+      :none ->
+        public_revoking_client(params["client_id"])
+    end
   end
 
-  defp revoking_client(params) do
-    with {:ok, app} <- OIDC.authenticate_public_client(params["client_id"]),
+  defp public_revoking_client(client_id) do
+    with {:ok, app} <- OIDC.authenticate_public_client(client_id),
          do: {:ok, app.slug, :public}
   end
 
@@ -402,6 +417,7 @@ defmodule YouWeb.OIDCController do
   defp token_client(conn, params) do
     case authenticate_token_client(conn, params) do
       {:ok, app} -> {:ok, app.slug}
+      {:public, client_id} -> {:ok, public_client_slug(client_id)}
       :none -> {:ok, public_client_slug(params["client_id"])}
       error -> error
     end
@@ -416,18 +432,29 @@ defmodule YouWeb.OIDCController do
 
   defp authenticate_token_client(conn, params) do
     case presented_credentials(conn, params) do
-      {client_id, client_secret} -> OIDC.authenticate_client(client_id, client_secret)
+      {:public, client_id} -> {:public, client_id}
       :none -> :none
+      {client_id, client_secret} -> OIDC.authenticate_client(client_id, client_secret)
     end
   end
 
+  # The client credentials of a request: HTTP Basic first, then the body.
+  # Returns `{client_id, client_secret}`, `{:public, client_id}` for an empty
+  # secret, or `:none`. RFC 6749 section 2.3.1 allows an empty secret, and
+  # many libraries send one for a public client, so it counts as absent.
   defp presented_credentials(conn, params) do
-    case Plug.BasicAuth.parse_basic_auth(conn) do
-      {client_id, client_secret} ->
-        {decode_credential(client_id), decode_credential(client_secret)}
+    credentials =
+      case Plug.BasicAuth.parse_basic_auth(conn) do
+        {client_id, client_secret} ->
+          {decode_credential(client_id), decode_credential(client_secret)}
 
-      :error ->
-        body_credentials(params)
+        :error ->
+          body_credentials(params)
+      end
+
+    case credentials do
+      {client_id, ""} -> {:public, client_id}
+      credentials -> credentials
     end
   end
 
@@ -437,7 +464,6 @@ defmodule YouWeb.OIDCController do
 
   defp body_credentials(_params), do: :none
 
-  # RFC 6749 §2.3.1 form-urlencodes both halves of the Basic credential.
   defp decode_credential(value) do
     URI.decode_www_form(value)
   rescue
