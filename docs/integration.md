@@ -198,8 +198,12 @@ that check:
 - `POST /oauth/introspect`: RFC 7662 token introspection. Client-authenticated
   (`client_id` + `client_secret`); returns whether the token is active and its
   claims. Use sparingly, since it costs a round trip to You per call.
-- `POST /oauth/revoke`: RFC 7009 token revocation. Call this when a user
-  signs out of your app and you want the token dead immediately.
+- `POST /oauth/revoke`: RFC 7009 token revocation of a refresh token or a
+  JWT. Call this when a user signs out of your app and you want the token
+  dead immediately. A client revokes only its own tokens: You checks the
+  refresh token's app, or the JWT's `client_id` (RFC 9068) or `aud` claim.
+  The answer is always 200, also for a token of another client. A native app
+  sends `client_id` with no secret (section 1.6).
 - `GET /oauth/userinfo`: returns the user's profile claims for a valid
   access token.
 
@@ -295,6 +299,19 @@ token endpoint has a per-IP rate limit of 10 requests a minute for all grants.
 
 Refresh the tokens with the `refresh_token` grant and your `client_id`, also
 without a secret.
+
+#### Logout
+
+Revoke the refresh token (and, if you want, the access token) with your
+`client_id` and no secret:
+
+```sh
+curl -X POST https://you.example.com/oauth/revoke \
+  -d client_id=example-cli -d token=<refresh_token>
+```
+
+You revokes a token only when it was issued to your `client_id`. The answer
+is always 200 (RFC 7009), so delete the local copy of the tokens too.
 
 ---
 

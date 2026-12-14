@@ -26,6 +26,21 @@ of them at once.
   Two new rate-limit keys, `device_authorization` and `device_verification`,
   allow 10 requests a minute for each IP.
 
+- **Revocation for native apps (RFC 7009).** `/oauth/revoke` accepts a
+  native app by `client_id` alone, and it now also revokes refresh tokens.
+  The discovery document lists `revocation_endpoint_auth_methods_supported`.
+
+### Changed
+
+- Each JWT that You issues for an app now carries the RFC 9068 `client_id`
+  claim with the app slug. `client_id` is now a reserved claim name: an app
+  can no longer declare a custom claim with that name, and You drops one that
+  an app declared before.
+- `/oauth/revoke` revokes a token only when it was issued to the client that
+  asks: the refresh token's app, or the JWT's `client_id` or `aud` claim. A
+  confidential client can still revoke a JWT with neither claim (a JWT issued
+  before this release). The answer stays 200 in all cases.
+
 ### Fixed
 
 - The token endpoint bound the first refresh token of a code exchange to no
