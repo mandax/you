@@ -16,6 +16,27 @@ defmodule YouWeb.AppLive.NewTest do
     assert html =~ "Register app"
   end
 
+  test "registers a native app with no secret and goes on to its page", %{conn: conn} do
+    {:ok, lv, _html} = live(conn, ~p"/console/apps/new")
+
+    assert {:error, {:live_redirect, %{to: "/console/apps/example-cli"}}} =
+             lv
+             |> form("#new-app-form", %{
+               "app" => %{
+                 "name" => "Example CLI",
+                 "slug" => "example-cli",
+                 "application_type" => "native",
+                 "callback_url" => "http://127.0.0.1:8400/cb"
+               }
+             })
+             |> render_submit()
+
+    assert [%{application_type: :native, client_secret_hash: nil}] = Admin.list_apps()
+
+    {:ok, show, _html} = live(conn, ~p"/console/apps/example-cli/credentials")
+    refute has_element?(show, ~s(button[phx-click="rotate_secret"]))
+  end
+
   test "registers an app and reveals the secret on this page, once", %{conn: conn} do
     {:ok, lv, _html} = live(conn, ~p"/console/apps/new")
 

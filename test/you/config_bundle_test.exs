@@ -225,6 +225,27 @@ defmodule You.ConfigBundleTest do
       assert Repo.get_by!(You.Admin.App, slug: "portable").hostname_label == "portable"
     end
 
+    test "a native app keeps its application type through export and import" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "portable-cli",
+          name: "Portable CLI",
+          callback_url: "http://127.0.0.1/cb",
+          application_type: "native"
+        })
+
+      {:ok, payload} = Bundle.export() |> Vault.seal(@password) |> Vault.open(@password)
+      Repo.delete_all(You.Admin.App)
+
+      assert {:ok, preview} = Bundle.preview(payload)
+      assert {:ok, _summary} = Bundle.import(payload)
+
+      app = Repo.get_by!(You.Admin.App, slug: "portable-cli")
+      assert app.application_type == :native
+      assert app.client_secret_hash == nil
+      assert preview.apps != []
+    end
+
     test "import upserts and never deletes" do
       sealed = Bundle.export() |> Vault.seal(@password)
 

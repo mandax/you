@@ -31,7 +31,7 @@ defmodule You.Config.Bundle do
   @app_fields ~w(slug name callback_url launch_url hostname_label logo_url brand_color
                  brand_color_dark accent_color accent_color_dark theme_mode headline subtitle
                  tos_url privacy_url email_from_name enabled_providers enabled_methods
-                 allowed_roles default_role first_party jwt_expiry_hours
+                 allowed_roles default_role first_party application_type jwt_expiry_hours
                  code_expiry_minutes custom_claims)a
 
   @provider_fields ~w(slug display_name kind client_id issuer authorize_url token_url
@@ -394,6 +394,12 @@ defmodule You.Config.Bundle do
   end
 
   defp normalize(value) when is_list(value), do: Enum.sort(value)
+
+  # An `Ecto.Enum` field (`application_type`) is an atom on the struct and a
+  # string in the bundle.
+  defp normalize(value) when is_atom(value) and not is_boolean(value) and not is_nil(value),
+    do: Atom.to_string(value)
+
   defp normalize(value), do: value
 
   defp provider_secret_changed?(attrs, provider) do

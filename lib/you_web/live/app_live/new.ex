@@ -2,8 +2,8 @@ defmodule YouWeb.AppLive.New do
   @moduledoc """
   App registration at `/console/apps/new`.
 
-  A page rather than the dialog this replaces (#130): creation mints a
-  client secret shown exactly once, and a dialog that closes on a stray
+  A page rather than the dialog this replaces (#130): creation of a `web`
+  app mints a client secret shown exactly once, and a dialog that closes on a stray
   click is a bad place for the only copy of a credential. One well-grouped
   form is enough here — nothing about registering an app needs more than
   one context, so this does not follow the tab convention `AppLive.Show`
@@ -55,10 +55,20 @@ defmodule YouWeb.AppLive.New do
       "launch_url",
       "logo_url",
       "brand_color",
-      "first_party"
+      "first_party",
+      "application_type"
     ])
     |> Admin.create_app()
     |> handle_create(socket)
+  end
+
+  # A native app is a public client: no secret to show, so the admin goes on
+  # to the app's own page.
+  defp handle_create({:ok, app, nil}, socket) do
+    {:noreply,
+     socket
+     |> put_flash(:info, "#{app.name} is registered as a native app. It has no client secret.")
+     |> push_navigate(to: ~p"/console/apps/#{app.slug}")}
   end
 
   defp handle_create({:ok, app, secret}, socket) do
@@ -86,7 +96,8 @@ defmodule YouWeb.AppLive.New do
           </.link>
           <h1 class="mt-1 text-lg font-medium">Register app</h1>
           <p class="max-w-2xl text-sm text-muted-foreground">
-            A client secret is generated and shown once, right here, after creation.
+            A web app gets a client secret, shown once, right here, after creation. A native
+            app gets none.
           </p>
         </div>
 
@@ -138,7 +149,20 @@ defmodule YouWeb.AppLive.New do
       <.form for={@form} id="new-app-form" phx-submit="create_app" class="max-w-xl space-y-4">
         <.input field={@form[:name]} type="text" label="Name" required />
         <.input field={@form[:slug]} type="text" label="Slug (client_id)" required />
+        <.input
+          field={@form[:application_type]}
+          type="select"
+          label="Application type"
+          options={[
+            {"Web app: a server with a client secret", "web"},
+            {"Native app: a CLI or a desktop app, with PKCE and no secret", "native"}
+          ]}
+        />
         <.input field={@form[:callback_url]} type="url" label="Callback URL" required />
+        <p class="-mt-2 text-xs text-muted-foreground">
+          For a native app, use a loopback URL such as <code>http://127.0.0.1/callback</code>.
+          The app can use any port.
+        </p>
         <.input field={@form[:launch_url]} type="url" label="Launch URL (optional)" />
         <.input field={@form[:first_party]} type="checkbox" label="First-party app" />
 
