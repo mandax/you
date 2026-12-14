@@ -23,20 +23,25 @@ defmodule You.OIDC do
   not identify itself and the id_token is issued without `aud`. Pass
   `refresh_token` to reuse one just issued by refresh-token rotation instead
   of creating another. `app_slug` binds per-app role claims to the app the
-  auth code was issued for, falling back to `client_id`.
+  auth code was issued for, falling back to `client_id`. `client_auth` is
+  `:confidential` when the client proved its secret, else `:public`. A new
+  refresh token records it, so that a refresh asks for the same proof.
   """
   def issue_token_response(
         %User{} = user,
         scopes,
         client_id \\ nil,
         refresh_token \\ nil,
-        app_slug \\ nil
+        app_slug \\ nil,
+        client_auth \\ :confidential
       ) do
     app_slug = app_slug || client_id
     jwt_expiry = You.Admin.jwt_expiry_seconds(app_slug)
     {:ok, access_token} = JWT.sign(Claims.build_scoped_claims(user, scopes, app_slug), jwt_expiry)
     {:ok, id_token} = id_token(user, scopes, app_slug)
-    refresh_token = refresh_token || Accounts.create_refresh_token(user, scopes, app_slug)
+
+    refresh_token =
+      refresh_token || Accounts.create_refresh_token(user, scopes, app_slug, client_auth)
 
     %{
       access_token: access_token,

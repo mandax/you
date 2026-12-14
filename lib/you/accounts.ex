@@ -582,8 +582,8 @@ defmodule You.Accounts do
   end
 
   @doc "Issues a refresh token for the user carrying the granted scopes and app."
-  def create_refresh_token(%User{} = user, scopes, app_slug \\ nil) do
-    {token, user_token} = UserToken.build_refresh_token(user, scopes, app_slug)
+  def create_refresh_token(%User{} = user, scopes, app_slug \\ nil, client_auth \\ nil) do
+    {token, user_token} = UserToken.build_refresh_token(user, scopes, app_slug, client_auth)
     Repo.insert!(user_token)
     token
   end
@@ -594,21 +594,37 @@ defmodule You.Accounts do
   `{:ok, user, scopes, new_token, app_slug}` or `{:error, :invalid}`.
   """
   def rotate_refresh_token(token) when is_binary(token) do
-    rotate_refresh_token_if(token, fn _app_slug -> true end)
+    rotate_refresh_token_if(token, fn _meta -> true end)
   end
 
   @doc """
-  Rotates a refresh token for the client `client_id` (nil when the caller
-  does not identify a client). A token with an app goes only to that app. A
-  token with no app (from before refresh tokens named their app) goes to any
-  caller.
+  Rotates a refresh token for `client`:
+
+    * `{:confidential, slug}`: the client proved its secret.
+    * `{:public, client_id}`: the client sent its `client_id` only.
+    * `nil`: the client did not identify itself.
+
+  A token with an app goes only to that app. The token records how the
+  client authenticated when it got the token (OAuth 2.1): a token from a
+  public exchange refreshes with the `client_id` alone, and a token from a
+  confidential exchange needs the secret. A token with no app (from before
+  refresh tokens named their app) goes to any caller.
 
   You checks the client before the rotation, so a refused request leaves the
   token valid. Returns the result of `rotate_refresh_token/1`, or
   `{:error, :client_mismatch}`.
   """
-  def rotate_refresh_token(token, client_id) when is_binary(token) do
-    rotate_refresh_token_if(token, fn app_slug -> is_nil(app_slug) or app_slug == client_id end)
+  def rotate_refresh_token(token, client) when is_binary(token) do
+    rotate_refresh_token_if(token, &refresh_allowed?(&1, client))
+  end
+
+  defp refresh_allowed?(meta, client) do
+    case {meta["app"], client} do
+      {nil, _client} -> true
+      {app, {:confidential, app}} -> true
+      {app, {:public, app}} -> meta["client_auth"] == "public"
+      _other -> false
+    end
   end
 
   # The check and the delete are in one transaction, and the delete must
@@ -619,17 +635,19 @@ defmodule You.Accounts do
       meta = parse_meta(old_token.meta)
       scopes = meta["scopes"] || ["email"]
       app_slug = meta["app"]
+      client_auth = meta["client_auth"] && String.to_existing_atom(meta["client_auth"])
 
       Repo.transaction(fn ->
         cond do
-          not allowed?.(app_slug) ->
+          not allowed?.(meta) ->
             Repo.rollback(:client_mismatch)
 
           Repo.delete_all(from(t in UserToken, where: t.id == ^old_token.id)) != {1, nil} ->
             Repo.rollback(:invalid)
 
           true ->
-            {user, scopes, create_refresh_token(user, scopes, app_slug), app_slug}
+            new_token = create_refresh_token(user, scopes, app_slug, client_auth)
+            {user, scopes, new_token, app_slug}
         end
       end)
       |> case do

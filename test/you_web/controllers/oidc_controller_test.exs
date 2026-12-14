@@ -503,6 +503,39 @@ defmodule YouWeb.OIDCControllerTest do
                json_response(post(conn, ~p"/oauth/token", Map.merge(refresh, own)), 200)
     end
 
+    test "a token from a public PKCE exchange refreshes with the client_id alone", %{
+      conn: conn,
+      user: user
+    } do
+      {app, _secret} = app_fixture()
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      %{"refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+        |> json_response(200)
+
+      refresh_params = %{grant_type: "refresh_token", refresh_token: refresh}
+
+      assert %{"error" => "invalid_grant"} =
+               json_response(post(conn, ~p"/oauth/token", refresh_params), 400)
+
+      assert %{"refresh_token" => next} =
+               conn
+               |> post(~p"/oauth/token", Map.put(refresh_params, :client_id, app.slug))
+               |> json_response(200)
+
+      assert %{"refresh_token" => _} =
+               conn
+               |> post(~p"/oauth/token", %{
+                 grant_type: "refresh_token",
+                 refresh_token: next,
+                 client_id: app.slug
+               })
+               |> json_response(200)
+    end
+
     test "a refresh token with no app still works without a client", %{conn: conn, user: user} do
       unbound = Accounts.create_refresh_token(user, ["email"])
 

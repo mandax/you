@@ -118,9 +118,9 @@ defmodule YouWeb.OIDCController do
   end
 
   def create_token(conn, %{"grant_type" => "refresh_token"} = params) do
-    with {:ok, client_id} <- token_client(conn, params),
+    with {:ok, client} <- token_client(conn, params),
          %{"refresh_token" => refresh_token} <- params do
-      exchange_refresh_token(conn, refresh_token, client_id)
+      exchange_refresh_token(conn, refresh_token, client)
     else
       {:error, :invalid_client} ->
         reject_client(conn, "Client authentication failed.")
@@ -298,7 +298,10 @@ defmodule YouWeb.OIDCController do
     case Accounts.consume_auth_code(code, verifier, client_authenticated: authenticated?) do
       {:ok, user, scopes, app_slug} ->
         if issued_to?(app_slug, client_id) do
-          response = OIDC.issue_token_response(user, scopes, client_id, nil, app_slug)
+          client_auth = if authenticated?, do: :confidential, else: :public
+
+          response =
+            OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
 
           :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
             user_id: user.id,
@@ -353,7 +356,7 @@ defmodule YouWeb.OIDCController do
   end
 
   defp device_token_response({:ok, user, scopes, app_slug}, conn) do
-    response = OIDC.issue_token_response(user, scopes, app_slug, nil, app_slug)
+    response = OIDC.issue_token_response(user, scopes, app_slug, nil, app_slug, :public)
 
     :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
       user_id: user.id,
@@ -386,9 +389,11 @@ defmodule YouWeb.OIDCController do
   defp issued_to?(_app_slug, nil), do: true
   defp issued_to?(app_slug, client_id), do: app_slug == client_id
 
-  defp exchange_refresh_token(conn, refresh_token, client_id) do
-    case Accounts.rotate_refresh_token(refresh_token, client_id) do
+  defp exchange_refresh_token(conn, refresh_token, client) do
+    case Accounts.rotate_refresh_token(refresh_token, client) do
       {:ok, user, scopes, new_refresh_token, app_slug} ->
+        client_id = with {_auth, id} <- client, do: id
+
         response =
           OIDC.issue_token_response(user, scopes, client_id, new_refresh_token, app_slug)
 
@@ -414,21 +419,20 @@ defmodule YouWeb.OIDCController do
     end
   end
 
+  # The client of a refresh request: `{:confidential, slug}` when a secret
+  # proves it, `{:public, client_id}` when it sends only its `client_id`, or
+  # nil. `Accounts.rotate_refresh_token/2` decides if the token accepts it.
   defp token_client(conn, params) do
     case authenticate_token_client(conn, params) do
-      {:ok, app} -> {:ok, app.slug}
-      {:public, client_id} -> {:ok, public_client_slug(client_id)}
-      :none -> {:ok, public_client_slug(params["client_id"])}
+      {:ok, app} -> {:ok, {:confidential, app.slug}}
+      {:public, client_id} -> {:ok, {:public, client_id}}
+      :none -> {:ok, public_client(params["client_id"])}
       error -> error
     end
   end
 
-  defp public_client_slug(client_id) do
-    case OIDC.authenticate_public_client(client_id) do
-      {:ok, app} -> app.slug
-      {:error, :invalid_client} -> nil
-    end
-  end
+  defp public_client(client_id) when is_binary(client_id), do: {:public, client_id}
+  defp public_client(_client_id), do: nil
 
   defp authenticate_token_client(conn, params) do
     case presented_credentials(conn, params) do
