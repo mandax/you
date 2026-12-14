@@ -389,6 +389,33 @@ defmodule You.ConfigBundleTest do
       assert preview.privileged?
     end
 
+    test "a new web app gets a secret: the preview marks it privileged and names it" do
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "fresh-web",
+            "name" => "Fresh",
+            "callback_url" => "https://f.example.com/cb"
+          },
+          %{
+            "slug" => "fresh-cli",
+            "name" => "Fresh CLI",
+            "callback_url" => "http://127.0.0.1/fresh",
+            "application_type" => "native"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [web, native]} = preview} = Bundle.preview(payload)
+      assert web.creates_secret and web.privileged?
+      refute native.creates_secret or native.privileged?
+      assert preview.privileged?
+
+      assert You.Config.CLI.describe_summary(preview) =~
+               "rotate the client secret of fresh-web after the import"
+    end
+
     test "a native app that becomes web gets a new secret on import" do
       {:ok, app, nil} =
         Admin.create_app(%{

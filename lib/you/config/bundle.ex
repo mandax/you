@@ -335,14 +335,18 @@ defmodule You.Config.Bundle do
 
     case Repo.get_by(App, slug: attrs["slug"]) do
       nil ->
+        # A new app that is not native gets a client secret that no one
+        # knows until an admin rotates it.
+        creates_secret? = to_string(Map.get(attrs, "application_type", "web")) != "native"
+
         %{
           action: :create,
           slug: attrs["slug"],
           callback_url: attrs["callback_url"],
           first_party: first_party?,
           deletes_secret: false,
-          creates_secret: false,
-          privileged?: first_party?
+          creates_secret: creates_secret?,
+          privileged?: first_party? or creates_secret?
         }
 
       app ->
