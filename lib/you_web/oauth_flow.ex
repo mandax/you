@@ -91,15 +91,26 @@ defmodule YouWeb.OAuthFlow do
   @doc """
   The session `callback_url`, but only if it exactly matches a registered app
   (exact match blocks open-redirect via a lookalike callback).
+
+  A `native` app (RFC 8252) is a public client, so its code needs a PKCE
+  challenge: without one in the session there is no callback, and no code
+  goes to the loopback port.
   """
   def safe_callback_url(conn) do
     with url when is_binary(url) <- get_session(conn, :callback_url),
-         {:ok, _app} <- You.Admin.lookup_app_by_callback(url) do
+         {:ok, app} <- You.Admin.lookup_app_by_callback(url),
+         :ok <- pkce_satisfied(app, get_session(conn, :code_challenge)) do
       url
     else
       _ -> nil
     end
   end
+
+  defp pkce_satisfied(%You.Admin.App{application_type: :native}, challenge)
+       when challenge in [nil, ""],
+       do: :missing_pkce
+
+  defp pkce_satisfied(_app, _challenge), do: :ok
 
   @doc """
   The slug of the registered app the session `callback_url` belongs to, or
