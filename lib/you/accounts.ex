@@ -629,7 +629,8 @@ defmodule You.Accounts do
   client authenticated when it got the token (OAuth 2.1): a token from a
   public exchange refreshes with the `client_id` alone, and a token from a
   confidential exchange needs the secret. A token with no app (from before
-  refresh tokens named their app) goes to any caller.
+  refresh tokens named their app) goes only to a client that proves its
+  secret.
 
   You checks the client before the rotation, so a refused request leaves the
   token valid. Returns the result of `rotate_refresh_token/1`, or
@@ -645,7 +646,10 @@ defmodule You.Accounts do
   # rotation by a known client.
   defp refresh_client(meta, client) do
     case {meta["app"], client} do
-      {nil, _client} ->
+      # A token with no app (from before refresh tokens named their app)
+      # names no client to compare. Only a client that proves its secret
+      # gets it: a client_id alone, or no client, proves nothing.
+      {nil, {:confidential, _slug}} ->
         keep_client(meta)
 
       {app, {:confidential, app}} ->

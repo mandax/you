@@ -13,6 +13,11 @@ of them at once.
 
 ### Requires your attention
 
+- **A refresh token with no app needs the client secret.** A refresh token
+  from before refresh tokens named their app refreshes only for a client
+  that sends its `client_secret`. A refresh with no client, or with a
+  `client_id` alone, gets `invalid_grant`, and the user signs in again.
+
 - **A public code exchange must send `client_id`.** An SPA or a mobile app
   that exchanges its code with the PKCE `code_verifier` and no secret must
   now also send its `client_id` (RFC 6749 section 4.1.3). A request with a
@@ -42,9 +47,8 @@ of them at once.
   no secret. A native app revokes its refresh tokens and JWTs. A web app
   with no secret revokes only the refresh tokens of its public exchanges:
   never a refresh token that needs the secret, and never a JWT. A
-  `client_id` with no secret that names no app gets 200 and revokes
-  nothing. A `client_id` is public, the same as in OAuth. `/oauth/revoke` now also revokes
-  refresh tokens.
+  `client_id` is public, the same as in OAuth. `/oauth/revoke` now also
+  revokes refresh tokens.
   The discovery document lists `revocation_endpoint_auth_methods_supported`.
 
 ### Changed
@@ -109,8 +113,9 @@ of them at once.
   enough. Before, a request with no
   client, or with the `client_id` of a web app and no secret, got new
   tokens. A refused request leaves the refresh token valid for its own app.
-  A refresh token with no app works as before. Check that each app sends
-  its credentials on the refresh request.
+  A refresh token with no app now refreshes only for a client that proves
+  its secret. Check that each app sends its credentials on the refresh
+  request.
 - An empty `client_secret` (in the body, or HTTP Basic with an empty
   password) now counts as absent on `/oauth/token` and `/oauth/revoke`
   (RFC 6749 section 2.3.1). A native app then takes the public path. A web

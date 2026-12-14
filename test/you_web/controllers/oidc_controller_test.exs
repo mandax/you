@@ -620,38 +620,36 @@ defmodule YouWeb.OIDCControllerTest do
                |> json_response(200)
     end
 
-    test "a refresh token with no app gets app claims only for an authenticated client", %{
+    test "a refresh token with no app refreshes only for a client that proves its secret", %{
       conn: conn,
       user: user
     } do
       {app, secret} = app_fixture()
-
-      claims = fn params ->
-        unbound = Accounts.create_refresh_token(user, ["email"])
-
-        %{"access_token" => access, "id_token" => id_token} =
-          conn
-          |> post(
-            ~p"/oauth/token",
-            Map.merge(%{grant_type: "refresh_token", refresh_token: unbound}, params)
-          )
-          |> json_response(200)
-
-        {:ok, access_claims} = JWT.verify(access)
-        {:ok, id_claims} = JWT.verify(id_token)
-        {access_claims["client_id"], id_claims["aud"]}
-      end
-
-      assert claims.(%{client_id: app.slug}) == {nil, nil}
-      assert claims.(%{client_id: app.slug, client_secret: secret}) == {app.slug, app.slug}
-    end
-
-    test "a refresh token with no app still works without a client", %{conn: conn, user: user} do
       unbound = Accounts.create_refresh_token(user, ["email"])
 
-      conn = post(conn, ~p"/oauth/token", grant_type: "refresh_token", refresh_token: unbound)
+      for params <- [%{client_id: app.slug}, %{}] do
+        assert %{"error" => "invalid_grant"} =
+                 conn
+                 |> post(
+                   ~p"/oauth/token",
+                   Map.merge(%{grant_type: "refresh_token", refresh_token: unbound}, params)
+                 )
+                 |> json_response(400)
+      end
 
-      assert %{"refresh_token" => _} = json_response(conn, 200)
+      %{"access_token" => access, "id_token" => id_token} =
+        conn
+        |> post(~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: unbound,
+          client_id: app.slug,
+          client_secret: secret
+        )
+        |> json_response(200)
+
+      assert {:ok, %{"client_id" => client_id}} = JWT.verify(access)
+      assert {:ok, %{"aud" => aud}} = JWT.verify(id_token)
+      assert {client_id, aud} == {app.slug, app.slug}
     end
 
     test "a refresh token bound to app A is refused to app B", %{conn: conn, user: user} do
