@@ -794,6 +794,20 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:error, :revoked} = JWT.verify(access)
     end
 
+    test "an empty client_secret fails as a confidential client", %{
+      conn: conn,
+      user: user,
+      native: native
+    } do
+      %{"refresh_token" => refresh} = native_tokens(user, native)
+
+      conn =
+        post(conn, ~p"/oauth/revoke", client_id: native.slug, client_secret: "", token: refresh)
+
+      assert %{"error" => "invalid_client"} = json_response(conn, 401)
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(refresh)
+    end
+
     test "never revokes the tokens of another client", %{
       conn: conn,
       user: user,
