@@ -4,7 +4,9 @@ import Config
 config :bcrypt_elixir, :log_rounds, 1
 
 config :you, You.Repo,
-  database: "priv/repo/you_test.db",
+  # One database file for each test partition (`mix test --partitions N`),
+  # so that the partitions do not share one SQLite write lock.
+  database: "priv/repo/you_test#{System.get_env("MIX_TEST_PARTITION")}.db",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: System.schedulers_online() * 2,
   # SQLite serializes writers; under async load a blocked writer otherwise

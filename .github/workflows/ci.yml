@@ -11,8 +11,15 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4]
     env:
       MIX_ENV: test
+      # Each partition runs a quarter of the test files on its own database
+      # file (config/test.exs).
+      MIX_TEST_PARTITION: ${{ matrix.partition }}
     steps:
       - uses: actions/checkout@v4
 
@@ -33,6 +40,7 @@ jobs:
 
       - run: mix compile --warnings-as-errors
 
-      - run: mix format --check-formatted
+      - if: matrix.partition == 1
+        run: mix format --check-formatted
 
-      - run: mix test
+      - run: mix test --partitions 4
