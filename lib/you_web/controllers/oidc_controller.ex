@@ -1,6 +1,8 @@
 defmodule YouWeb.OIDCController do
   use YouWeb, :controller
 
+  require Logger
+
   alias You.Accounts
   alias You.Admin
   alias You.DeviceAuthorizations
@@ -227,7 +229,12 @@ defmodule YouWeb.OIDCController do
           error_description: "No free user code. Try again."
         })
 
-      {:error, %Ecto.Changeset{}} ->
+      {:error, %Ecto.Changeset{} = changeset} ->
+        # Only the fields and messages: the changes hold the code hashes.
+        errors = Enum.map(changeset.errors, fn {field, {message, _opts}} -> {field, message} end)
+
+        Logger.error("device authorization insert failed for #{client_id}: #{inspect(errors)}")
+
         conn
         |> put_status(:internal_server_error)
         |> json(%{
@@ -282,9 +289,11 @@ defmodule YouWeb.OIDCController do
 
   RFC 7009 token revocation of a refresh token or a JWT (`OIDC.revoke/3`).
 
-    * A confidential client authenticates with `client_id` + `client_secret`
-      in the body, as for introspection.
-    * A public client (a `native` app) sends `client_id` alone.
+    * A confidential client authenticates with `client_id` + `client_secret`,
+      in HTTP Basic or in the body, as at the token endpoint.
+    * A public client sends `client_id` alone: a `native` app (its refresh
+      tokens and JWTs), or a web app after a PKCE exchange with no secret
+      (only the refresh tokens of its public exchanges).
 
   A client revokes only its own tokens. The spec makes the response 200 for
   each authenticated client, also when the token is unknown, malformed,
