@@ -106,6 +106,31 @@ defmodule YouWeb.OAuthFlow do
     end
   end
 
+  @doc """
+  Whether a login for `callback_url` must stop at the start: the URL belongs
+  to a `native` app and the request carries no PKCE challenge.
+  """
+  def missing_pkce?(callback_url, code_challenge) do
+    case You.Admin.lookup_app_by_callback(callback_url) do
+      {:ok, app} -> pkce_satisfied(app, code_challenge) == :missing_pkce
+      :error -> false
+    end
+  end
+
+  @doc """
+  Redirects to a registered consumer callback with an OAuth error
+  (RFC 6749 section 4.1.2.1), echoing `state`. Call it only with a callback
+  URL that `You.Admin.lookup_app_by_callback/1` accepts.
+  """
+  def redirect_with_error(conn, callback_url, error, description, state) do
+    query =
+      [error: error, error_description: description, state: state]
+      |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+      |> URI.encode_query()
+
+    redirect(conn, external: "#{callback_url}?#{query}")
+  end
+
   defp pkce_satisfied(%You.Admin.App{application_type: :native}, challenge)
        when challenge in [nil, ""],
        do: :missing_pkce

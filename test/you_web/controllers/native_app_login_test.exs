@@ -41,8 +41,22 @@ defmodule YouWeb.NativeAppLoginTest do
              ~r"\Ahttp://127\.0\.0\.1:53682/oauth/callback\?code=.+&state=s1\z"
   end
 
-  test "sends no code to a native app without a PKCE challenge", %{conn: conn, user: user} do
-    conn = log_in(conn, user, callback_url: @loopback)
+  test "refuses a native app without a PKCE challenge at the start", %{conn: conn} do
+    conn = get(conn, ~p"/users/log-in", callback_url: @loopback, state: "s1")
+
+    location = redirected_to(conn, 302)
+    assert location =~ ~r"\Ahttp://127\.0\.0\.1:53682/oauth/callback\?error=invalid_request&"
+    assert location =~ "state=s1"
+    refute location =~ "code="
+  end
+
+  test "a later login sends no code without a challenge", %{conn: conn, user: user} do
+    conn =
+      conn
+      |> init_test_session(%{callback_url: @loopback})
+      |> post(~p"/users/log-in", %{
+        "user" => %{"email" => user.email, "password" => AccountsFixtures.valid_user_password()}
+      })
 
     refute redirected_to(conn, 302) =~ "127.0.0.1"
   end
