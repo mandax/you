@@ -660,6 +660,21 @@ defmodule YouWeb.OIDCControllerTest do
       assert Accounts.rotate_refresh_token(refresh_token) == {:error, :invalid}
     end
 
+    test "a confidential client revokes a refresh token with no app", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: secret, token: unbound)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(unbound) == {:error, :invalid}
+    end
+
     test "a client cannot revoke a JWT bound to another client", %{
       conn: conn,
       user: user,
@@ -753,6 +768,16 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _claims} = JWT.verify(access)
 
       assert {:ok, _user, _scopes, _new, "other-cli"} = Accounts.rotate_refresh_token(refresh)
+    end
+
+    test "never revokes a refresh token with no app", %{conn: conn, user: user, native: native} do
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: native.slug, token: unbound)
+      |> json_response(200)
+
+      assert {:ok, _user, _scopes, _new, nil} = Accounts.rotate_refresh_token(unbound)
     end
 
     test "a web app still needs its secret", %{conn: conn} do

@@ -607,14 +607,17 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Revokes a refresh token (RFC 7009), but only when it was issued to
-  `client_id`: one client never revokes the token of another. An unknown,
-  expired or foreign token changes nothing. Always returns `:ok`.
+  Revokes a refresh token (RFC 7009), but only when the app that it was
+  issued to is in `apps`. `nil` in `apps` stands for a token with no app (a
+  token issued before refresh tokens named their app). The caller decides
+  the list, so that one client never revokes the token of another. An
+  unknown, expired or foreign token changes nothing. Always returns `:ok`.
   """
-  def revoke_refresh_token(token, client_id) when is_binary(token) and is_binary(client_id) do
+  def revoke_refresh_token(token, client_id, apps)
+      when is_binary(token) and is_binary(client_id) and is_list(apps) do
     case fetch_refresh_token(token) do
       {user, %UserToken{} = user_token} ->
-        if parse_meta(user_token.meta)["app"] == client_id,
+        if parse_meta(user_token.meta)["app"] in apps,
           do: delete_refresh_token(user, user_token, client_id)
 
       nil ->

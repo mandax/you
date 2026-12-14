@@ -130,17 +130,20 @@ defmodule You.OIDC do
   @doc """
   RFC 7009 revocation of `token` for an authenticated client.
 
-    * A refresh token is revoked only when it was issued to `client_id`.
+    * A refresh token is revoked when it was issued to `client_id`.
     * A JWT is revoked when its `client_id` (RFC 9068) or `aud` claim names
-      `client_id`. A JWT with neither claim (issued before You added
-      `client_id`) is revoked only for a `:confidential` client, as before:
-      a public client proves no secret, so it gets no unbound token.
+      `client_id`.
+    * A token that names no client (a refresh token with no app, or a JWT
+      with neither claim, issued before You bound tokens to their client)
+      is revoked only for a `:confidential` client, as before: a public
+      client proves no secret, so it gets no unbound token.
 
   One client never revokes a token that names another. Unknown, malformed
   and foreign tokens change nothing. Always returns `:ok`.
   """
   def revoke(token, client_id, kind) when is_binary(token) and kind in [:confidential, :public] do
-    Accounts.revoke_refresh_token(token, client_id)
+    unbound = if kind == :confidential, do: [nil], else: []
+    Accounts.revoke_refresh_token(token, client_id, [client_id | unbound])
 
     case JWT.verify(token) do
       {:ok, claims} -> if jwt_revocable?(claims, client_id, kind), do: JWT.revoke(token)
