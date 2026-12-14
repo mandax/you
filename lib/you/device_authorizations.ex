@@ -1,0 +1,280 @@
+defmodule You.DeviceAuthorizations do
+  @moduledoc """
+  The OAuth 2.0 device authorization grant (RFC 8628), for native apps.
+
+      app                               You                      user
+       | start/2 ─────────────────────▶  |                          |
+       | ◀── device_code, user_code      |                          |
+       |                                 | ◀── fetch_pending/1 ──── | types the user_code
+       |                                 | ◀── approve/2, deny/1 ── |
+       | poll/2 every `interval` s ────▶ |                          |
+       | ◀── pending, slow_down, ...     |                          |
+       | ◀── {:ok, user, scopes, app}    |                          |
+
+  Only a `native` app (`You.Admin.App.native?/1`) can start a request.
+
+  ## Codes
+
+    * `device_code`: 32 random bytes, base64url. Only the app sees it.
+    * `user_code`: 8 letters from an alphabet with no vowels and no
+      look-alike letters, shown as `XXXX-XXXX` (RFC 8628 section 6.1). That
+      is about 2^34 values for a code that lives 10 minutes, and
+      the verification page has its own rate limit.
+
+  You stores both only as SHA-256 hashes.
+  """
+
+  import Ecto.Query, warn: false
+
+  alias You.Accounts.User
+  alias You.Admin.App
+  alias You.DeviceAuthorizations.DeviceAuthorization
+  alias You.Repo
+
+  @expires_in 600
+  # RFC 8628 gives 5 s as the default. The token endpoint shares its per-IP
+  # rate limit (`oauth_token`, 10 a minute) with every other grant, so a
+  # client that polls each 5 s would get a 429 before its first minute ends.
+  @interval 10
+  # RFC 8628 section 3.5: each `slow_down` adds 5 s to the interval.
+  @slow_down_step 5
+  @user_code_alphabet ~c"BCDFGHJKLMNPQRSTVWXZ"
+  @user_code_length 8
+  @device_code_bytes 32
+  @default_scopes ["email"]
+
+  @doc "How long a request lives, in seconds."
+  def expires_in, do: @expires_in
+
+  @doc "The polling interval that a new request starts with, in seconds."
+  def interval, do: @interval
+
+  @doc """
+  Starts a request for the app with the `client_id`.
+
+  `scope` is the space-separated scope parameter, or `nil` for the default
+  (`email`), the same as the authorization-code flow.
+
+  Returns `{:ok, %{device_code:, user_code:, expires_in:, interval:, app:}}`,
+  `{:error, :invalid_client}` for an unknown client, or
+  `{:error, :unauthorized_client}` for an app that is not `native`.
+  """
+  def start(client_id, scope) when is_binary(client_id) do
+    case Repo.get_by(App, slug: client_id) do
+      %App{application_type: :native} = app -> insert_request(app, parse_scopes(scope))
+      %App{} -> {:error, :unauthorized_client}
+      nil -> {:error, :invalid_client}
+    end
+  end
+
+  def start(_client_id, _scope), do: {:error, :invalid_client}
+
+  defp insert_request(app, scopes) do
+    device_code = random_device_code()
+    user_code = random_user_code()
+
+    %{
+      device_code_hash: hash(device_code),
+      user_code_hash: hash(user_code),
+      app_id: app.id,
+      scopes: scopes,
+      interval: @interval,
+      expires_at: DateTime.add(now(), @expires_in, :second)
+    }
+    |> DeviceAuthorization.create_changeset()
+    |> Repo.insert()
+    |> case do
+      {:ok, _request} ->
+        {:ok,
+         %{
+           device_code: device_code,
+           user_code: format_user_code(user_code),
+           expires_in: @expires_in,
+           interval: @interval,
+           app: app
+         }}
+
+      {:error, changeset} ->
+        {:error, changeset}
+    end
+  end
+
+  @doc """
+  Finds the pending, unexpired request for a user code, with its app.
+
+  The match ignores case, spaces and hyphens, so `bcdf ghjk` finds
+  `BCDF-GHJK`. Returns `{:ok, request}` or `{:error, :not_found}`.
+  """
+  def fetch_pending(user_code) when is_binary(user_code) do
+    with {:ok, normalized} <- normalize_user_code(user_code),
+         %DeviceAuthorization{} = request <-
+           Repo.one(
+             from r in DeviceAuthorization,
+               where:
+                 r.user_code_hash == ^hash(normalized) and r.status == :pending and
+                   r.expires_at > ^now(),
+               preload: :app
+           ) do
+      {:ok, request}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  def fetch_pending(_user_code), do: {:error, :not_found}
+
+  @doc """
+  Approves a pending request for `user` and records the consent of the user
+  for the app. The next poll gets the tokens.
+
+  Returns `{:ok, request}` or `{:error, :not_found}` when the request is no
+  longer pending.
+  """
+  def approve(%DeviceAuthorization{} = request, %User{} = user) do
+    case decide(request, status: :approved, user_id: user.id) do
+      :ok ->
+        You.Accounts.record_consent(user, request.app, request.scopes)
+        {:ok, request}
+
+      error ->
+        error
+    end
+  end
+
+  @doc """
+  Denies a pending request. The next poll gets `access_denied`.
+
+  Returns `{:ok, request}` or `{:error, :not_found}`.
+  """
+  def deny(%DeviceAuthorization{} = request) do
+    with :ok <- decide(request, status: :denied), do: {:ok, request}
+  end
+
+  # The `pending` condition makes the decision one-shot: a second approval
+  # or a late denial changes no row.
+  defp decide(request, changes) do
+    {count, _} =
+      Repo.update_all(
+        from(r in DeviceAuthorization,
+          where: r.id == ^request.id and r.status == :pending and r.expires_at > ^now()
+        ),
+        set: Keyword.put(changes, :updated_at, now())
+      )
+
+    if count == 1, do: :ok, else: {:error, :not_found}
+  end
+
+  @doc """
+  One poll of the token endpoint (RFC 8628 section 3.4).
+
+  Returns `{:ok, user, scopes, app_slug}` one time for an approved request,
+  then deletes it. Else returns `{:error, reason}`, where `reason` is the
+  OAuth error code: `:authorization_pending`, `:slow_down`, `:access_denied`,
+  `:expired_token`, or `:invalid_grant` (an unknown code, or a code of
+  another client).
+  """
+  def poll(device_code, client_id) when is_binary(device_code) and is_binary(client_id) do
+    request =
+      Repo.one(
+        from r in DeviceAuthorization,
+          where: r.device_code_hash == ^hash(device_code),
+          preload: [:app, :user]
+      )
+
+    cond do
+      is_nil(request) or request.app.slug != client_id -> {:error, :invalid_grant}
+      DateTime.compare(request.expires_at, now()) != :gt -> finish(request, :expired_token)
+      request.status == :denied -> finish(request, :access_denied)
+      request.status == :approved -> redeem(request)
+      too_soon?(request) -> slow_down(request)
+      true -> pending(request)
+    end
+  end
+
+  def poll(_device_code, _client_id), do: {:error, :invalid_grant}
+
+  defp too_soon?(%DeviceAuthorization{last_polled_at: nil}), do: false
+
+  defp too_soon?(%DeviceAuthorization{last_polled_at: last, interval: interval}),
+    do: DateTime.diff(now(), last, :second) < interval
+
+  defp slow_down(request) do
+    request
+    |> Ecto.Changeset.change(
+      interval: request.interval + @slow_down_step,
+      last_polled_at: now()
+    )
+    |> Repo.update!()
+
+    {:error, :slow_down}
+  end
+
+  defp pending(request) do
+    request |> Ecto.Changeset.change(last_polled_at: now()) |> Repo.update!()
+    {:error, :authorization_pending}
+  end
+
+  defp finish(request, reason) do
+    Repo.delete_all(from r in DeviceAuthorization, where: r.id == ^request.id)
+    {:error, reason}
+  end
+
+  # Single use: only the poll that deletes the row gets the tokens.
+  defp redeem(request) do
+    case Repo.delete_all(
+           from r in DeviceAuthorization, where: r.id == ^request.id and r.status == :approved
+         ) do
+      {1, _} -> {:ok, request.user, request.scopes, request.app.slug}
+      _ -> {:error, :invalid_grant}
+    end
+  end
+
+  @doc """
+  Deletes the expired requests. Called from `You.Accounts.JtiCleanup`.
+  """
+  def cleanup_expired do
+    Repo.delete_all(from r in DeviceAuthorization, where: r.expires_at <= ^now())
+  end
+
+  defp parse_scopes(scope) when is_binary(scope) do
+    case String.split(scope, " ", trim: true) do
+      [] -> @default_scopes
+      scopes -> scopes
+    end
+  end
+
+  defp parse_scopes(_scope), do: @default_scopes
+
+  defp random_device_code,
+    do: @device_code_bytes |> :crypto.strong_rand_bytes() |> Base.url_encode64(padding: false)
+
+  # Rejection sampling over strong random bytes: a byte below 240 (12 times
+  # the alphabet size) maps to a letter with no bias.
+  defp random_user_code(acc \\ "")
+
+  defp random_user_code(acc) when byte_size(acc) == @user_code_length, do: acc
+
+  defp random_user_code(acc) do
+    <<byte>> = :crypto.strong_rand_bytes(1)
+    alphabet_size = length(@user_code_alphabet)
+
+    if byte < 256 - rem(256, alphabet_size),
+      do: random_user_code(acc <> <<Enum.at(@user_code_alphabet, rem(byte, alphabet_size))>>),
+      else: random_user_code(acc)
+  end
+
+  defp format_user_code(<<first::binary-4, second::binary-4>>), do: first <> "-" <> second
+
+  defp normalize_user_code(input) do
+    normalized = input |> String.upcase() |> String.replace(~r/[\s-]/, "")
+
+    if String.length(normalized) == @user_code_length and
+         normalized |> String.to_charlist() |> Enum.all?(&(&1 in @user_code_alphabet)),
+       do: {:ok, normalized},
+       else: :error
+  end
+
+  defp hash(value), do: :crypto.hash(:sha256, value)
+
+  defp now, do: DateTime.utc_now() |> DateTime.truncate(:second)
+end
