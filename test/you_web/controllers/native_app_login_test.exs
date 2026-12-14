@@ -82,6 +82,35 @@ defmodule YouWeb.NativeAppLoginTest do
     end
   end
 
+  test "a new flow never keeps the PKCE challenge or the state of an old flow", %{conn: conn} do
+    old = %{callback_url: @loopback, code_challenge: "old", state: "old-state"}
+
+    for path <- [~p"/users/register", ~p"/users/reset-password"] do
+      location =
+        conn
+        |> init_test_session(old)
+        |> get(path, callback_url: @loopback, state: "s5")
+        |> redirected_to(302)
+
+      assert_pkce_error(location, "s5")
+    end
+
+    {:ok, _web, _secret} =
+      You.Admin.create_app(%{
+        slug: "web-app",
+        name: "Web",
+        callback_url: "https://a.example.com/cb"
+      })
+
+    conn =
+      conn
+      |> init_test_session(old)
+      |> get(~p"/users/register", callback_url: "https://a.example.com/cb")
+
+    assert get_session(conn, :code_challenge) == nil
+    assert get_session(conn, :state) == nil
+  end
+
   describe "an emailed link opened in another browser" do
     @flow %{callback_url: @loopback, code_challenge: "challenge", state: "s4"}
 

@@ -138,13 +138,21 @@ defmodule YouWeb.OAuthFlow do
 
   @doc """
   Stores the `code_challenge` and the `state` of the request in the session,
-  for a page that continues the flow (sign-up, password reset). A value that
-  the request does not carry stays as it is.
+  for a page that continues the flow (sign-up, password reset).
+
+  A request with a `callback_url` starts a new flow: its own values replace
+  the values in the session, and a value that it does not carry becomes nil.
+  Thus a new flow never keeps the PKCE challenge or the state of an old one.
+  A request with no `callback_url` continues the flow in the session: only a
+  value that it carries replaces the old one.
   """
   def put_link_params(conn, params) do
+    new_flow? = is_binary(params["callback_url"])
+
     Enum.reduce([code_challenge: "code_challenge", state: "state"], conn, fn {key, param}, conn ->
       case params[param] do
         value when is_binary(value) -> put_session(conn, key, value)
+        _ when new_flow? -> put_session(conn, key, nil)
         _ -> conn
       end
     end)
