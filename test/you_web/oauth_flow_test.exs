@@ -60,6 +60,34 @@ defmodule YouWeb.OAuthFlowTest do
     assert get_session(conn, :user_token)
   end
 
+  test "for a native app, signs in and goes to the consent page, with no code", %{
+    conn: conn,
+    user: user
+  } do
+    {:ok, _app, nil} =
+      You.Admin.create_app(%{
+        slug: "flow-cli",
+        name: "Flow CLI",
+        callback_url: "http://127.0.0.1/cb",
+        application_type: "native"
+      })
+
+    loopback = "http://127.0.0.1:4100/cb"
+
+    conn =
+      conn
+      |> init_test_session(callback_url: loopback, code_challenge: "c", state: "s")
+      |> OAuthFlow.complete_login(user)
+
+    location = redirected_to(conn)
+    assert %URI{path: "/users/log-in", query: query} = URI.parse(location)
+
+    assert %{"callback_url" => ^loopback, "code_challenge" => "c", "state" => "s"} =
+             URI.decode_query(query)
+
+    assert get_session(conn, :user_token)
+  end
+
   test "without a callback_url, logs into You", %{conn: conn, user: user} do
     conn = conn |> init_test_session(%{}) |> OAuthFlow.complete_login(user)
 

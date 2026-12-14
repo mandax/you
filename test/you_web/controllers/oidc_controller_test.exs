@@ -67,6 +67,7 @@ defmodule YouWeb.OIDCControllerTest do
                "id_token_signing_alg_values_supported" => ["EdDSA"],
                "subject_types_supported" => ["public"],
                "token_endpoint_auth_methods_supported" => auth_methods,
+               "revocation_endpoint_auth_methods_supported" => revocation_methods,
                "claims_supported" => claims_supported
              } = json_response(conn, 200)
 
@@ -88,6 +89,13 @@ defmodule YouWeb.OIDCControllerTest do
       assert "client_secret_basic" in auth_methods
       assert "client_secret_post" in auth_methods
       assert "none" in auth_methods
+
+      assert Enum.sort(revocation_methods) == [
+               "client_secret_basic",
+               "client_secret_post",
+               "none"
+             ]
+
       assert "iss" in claims_supported
       assert "aud" in claims_supported
     end
@@ -224,6 +232,29 @@ defmodule YouWeb.OIDCControllerTest do
       assert %{"id_token" => id_token} = json_response(conn, 200)
       assert {:ok, id_claims} = JWT.verify(id_token)
       assert id_claims["tenant_id"] == "acme"
+    end
+
+    test "the code of another app stays valid for its own app", %{
+      conn: conn,
+      app: app,
+      secret: secret,
+      code: code
+    } do
+      {other, other_secret} = app_fixture()
+
+      assert %{"error" => "invalid_grant"} =
+               conn
+               |> post(~p"/oauth/token",
+                 code: code,
+                 client_id: other.slug,
+                 client_secret: other_secret
+               )
+               |> json_response(400)
+
+      assert %{"access_token" => _} =
+               conn
+               |> post(~p"/oauth/token", code: code, client_id: app.slug, client_secret: secret)
+               |> json_response(200)
     end
 
     test "returns invalid_client for a wrong client_secret", %{
@@ -544,7 +575,7 @@ defmodule YouWeb.OIDCControllerTest do
         |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: native.slug)
         |> json_response(200)
 
-      {:ok, _web} = Admin.update_app(native, %{application_type: "web"})
+      {:ok, _web, _secret} = Admin.convert_to_web_app(native, %{})
 
       conn =
         post(conn, ~p"/oauth/token",
@@ -771,6 +802,17 @@ defmodule YouWeb.OIDCControllerTest do
       %{user: user, app: app, secret: secret}
     end
 
+    test "reads the client from HTTP Basic", %{conn: conn, user: user, app: app, secret: secret} do
+      token = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
+
+      conn
+      |> put_req_header("authorization", "Basic " <> Base.encode64("#{app.slug}:#{secret}"))
+      |> post(~p"/oauth/revoke", token: token)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(token) == {:error, :invalid}
+    end
+
     test "revokes a token so userinfo and verification reject it", %{
       conn: conn,
       user: user,
@@ -949,13 +991,18 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:error, :revoked} = JWT.verify(access)
     end
 
-    test "a web app with an empty client_secret still fails", %{conn: conn, user: user} do
+    test "a web app with an empty client_secret keeps a confidential token", %{
+      conn: conn,
+      user: user
+    } do
       {app, _secret} = app_fixture()
-      token = Accounts.create_refresh_token(user, ["email"], app.slug)
+      token = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
 
-      conn = post(conn, ~p"/oauth/revoke", client_id: app.slug, client_secret: "", token: token)
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: "", token: token)
+      |> json_response(200)
 
-      assert %{"error" => "invalid_client"} = json_response(conn, 401)
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(token)
     end
 
     test "never revokes the tokens of another client", %{
@@ -987,12 +1034,55 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _user, _scopes, _new, nil} = Accounts.rotate_refresh_token(unbound)
     end
 
-    test "a web app still needs its secret", %{conn: conn} do
-      {app, _secret} = app_fixture()
+    test "a public web client revokes its public refresh token, never a JWT", %{
+      conn: conn,
+      user: user
+    } do
+      {app, secret} = app_fixture()
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
 
+      %{"access_token" => access, "refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+        |> json_response(200)
+
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, app.slug)
+
+      %{"access_token" => confidential_access} =
+        conn
+        |> post(~p"/oauth/token", code: code, client_id: app.slug, client_secret: secret)
+        |> json_response(200)
+
+      for token <- [refresh, access, confidential_access] do
+        conn
+        |> post(~p"/oauth/revoke", client_id: app.slug, token: token)
+        |> json_response(200)
+      end
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+      assert {:ok, _claims} = JWT.verify(access)
+      assert {:ok, _claims} = JWT.verify(confidential_access)
+    end
+
+    test "a web app with no secret never revokes a confidential refresh token", %{
+      conn: conn,
+      user: user
+    } do
+      {app, _secret} = app_fixture()
+      token = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, token: token)
+      |> json_response(200)
+
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(token)
+    end
+
+    test "an unknown client gets invalid_client", %{conn: conn} do
       assert %{"error" => "invalid_client"} =
                conn
-               |> post(~p"/oauth/revoke", client_id: app.slug, token: "whatever")
+               |> post(~p"/oauth/revoke", client_id: "no-such-app", token: "whatever")
                |> json_response(401)
     end
   end

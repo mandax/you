@@ -124,8 +124,17 @@ defmodule YouWeb.UserResetPasswordController do
   # destination instead of redirecting to whatever the reset link carried;
   # that value came from a query param on the reset request, not from a
   # source we've validated.
+  #
+  # A `native` app gets no code here either (`OAuthFlow.consent_first?/1`):
+  # the reset ends at the login page of the flow, and the consent page comes
+  # after the sign-in with the new password.
   defp finish_reset(conn, user) do
-    case YouWeb.OAuthFlow.safe_callback_url(conn) do
+    callback_url =
+      if YouWeb.OAuthFlow.consent_first?(conn),
+        do: nil,
+        else: YouWeb.OAuthFlow.safe_callback_url(conn)
+
+    case callback_url do
       nil ->
         # login_path/1 reads the session's callback_url to carry it forward
         # to the login form, so it must be computed before the flow keys are

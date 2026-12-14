@@ -149,6 +149,23 @@ defmodule YouWeb.API.V1.AppsControllerTest do
       assert data["first_party"] == true
     end
 
+    test "a native app that becomes web gets a client secret, returned one time", %{conn: conn} do
+      {:ok, app, nil} =
+        You.Admin.create_app(%{
+          slug: "api-cli",
+          name: "API CLI",
+          callback_url: "http://127.0.0.1/api",
+          application_type: "native"
+        })
+
+      conn = patch(conn, ~p"/api/v1/apps/#{app.id}", %{"application_type" => "web"})
+
+      assert %{"data" => %{"application_type" => "web", "client_secret" => secret}} =
+               json_response(conn, 200)
+
+      assert {:ok, _app} = You.OIDC.authenticate_client(app.slug, secret)
+    end
+
     test "unknown id is 404", %{conn: conn} do
       conn = patch(conn, ~p"/api/v1/apps/0", %{"name" => "Nope"})
       assert %{"error" => "not_found"} = json_response(conn, 404)

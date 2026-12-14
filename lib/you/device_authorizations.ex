@@ -66,7 +66,8 @@ defmodule You.DeviceAuthorizations do
   Returns `{:ok, %{device_code:, user_code:, expires_in:, interval:, app:}}`,
   `{:error, :invalid_client}` for an unknown client,
   `{:error, :unauthorized_client}` for an app that is not `native`, or
-  `{:error, :user_code_unavailable}` when each try gives a code in use.
+  `{:error, :user_code_unavailable}` when each try gives a code in use, or
+  `{:error, changeset}` when the insert fails for another reason.
   """
   def start(client_id, scope, opts \\ [])
 
@@ -113,9 +114,20 @@ defmodule You.DeviceAuthorizations do
            app: app
          }}
 
-      {:error, _changeset} ->
-        insert_request(app, scopes, user_code, attempts - 1)
+      {:error, changeset} ->
+        if code_in_use?(changeset),
+          do: insert_request(app, scopes, user_code, attempts - 1),
+          else: {:error, changeset}
     end
+  end
+
+  @doc false
+  # A new random code is the fix only when another request uses the same
+  # code. Any other error does not go away with a retry.
+  def code_in_use?(%Ecto.Changeset{errors: errors}) do
+    Enum.any?(errors, fn {field, {_message, opts}} ->
+      field in [:device_code_hash, :user_code_hash] and opts[:constraint] == :unique
+    end)
   end
 
   @doc """

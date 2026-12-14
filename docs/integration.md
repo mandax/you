@@ -112,7 +112,10 @@ refresh token belongs to the app that got it, and only that app can use it:
   section 1.6, or a public web app such as an SPA) sends its `client_id`.
   The app must still have the application type that it had at the
   exchange: after an admin changes a native app to `web`, its old refresh
-  tokens no longer refresh with a `client_id` alone.
+  tokens no longer refresh with a `client_id` alone. A native app becomes
+  `web` only with a new client secret: the console button "Change to web
+  app", or `PATCH /api/v1/apps/:id` with `application_type=web`, makes the
+  secret and returns it one time.
 - A request with no client, with another client, or with the `client_id` of a
   web app and no secret gets `invalid_grant`. The refresh token stays valid
   for its own app.
@@ -217,8 +220,12 @@ that check:
   JWT. Call this when a user signs out of your app and you want the token
   dead immediately. A client revokes only its own tokens: You checks the
   refresh token's app, or the JWT's `client_id` (RFC 9068) or `aud` claim.
-  The answer is always 200, also for a token of another client. A native app
-  sends `client_id` with no secret (section 1.6).
+  The answer is always 200, also for a token of another client. A client
+  with no secret (a native app, section 1.6, or a web app after a PKCE
+  exchange with no secret) sends `client_id` only. A native app then revokes
+  its refresh tokens and JWTs. A web app with no secret revokes only the
+  refresh tokens of its public exchanges: never a refresh token that needs
+  the secret, and never a JWT. Its JWTs end at their expiry.
 - `GET /oauth/userinfo`: returns the user's profile claims for a valid
   access token.
 

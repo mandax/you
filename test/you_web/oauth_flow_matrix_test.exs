@@ -87,7 +87,13 @@ defmodule YouWeb.OAuthFlowMatrixTest do
     @tag kind: kind, entry: entry
     test "#{entry} for a #{kind} app", %{kind: kind, entry: entry} = context do
       flow = new_flow(kind)
-      location = context.conn |> run(entry, flow, context) |> redirected_to(302)
+      conn = run(context.conn, entry, flow, context)
+
+      # A signed-in cell passes the consent page itself.
+      location =
+        if entry in [:signed_in, :signed_in_first_party],
+          do: redirected_to(conn, 302),
+          else: through_consent(conn, flow)
 
       assert_code_flow(location, flow, context)
     end
@@ -164,9 +170,23 @@ defmodule YouWeb.OAuthFlowMatrixTest do
 
     password = "a new valid password #{System.unique_integer([:positive])}"
 
-    put(edit, URI.parse(path).path, %{
-      "user" => %{"password" => password, "password_confirmation" => password}
-    })
+    done =
+      put(edit, URI.parse(path).path, %{
+        "user" => %{"password" => password, "password_confirmation" => password}
+      })
+
+    if flow.kind == :native do
+      # No code without consent: the reset ends at the login page of the
+      # flow, and the user signs in with the new password.
+      login = redirected_to(done, 302)
+      assert login_page_of_flow?(login, flow)
+
+      done
+      |> get(login)
+      |> post(~p"/users/log-in", %{"user" => %{"email" => user.email, "password" => password}})
+    else
+      done
+    end
   end
 
   defp run(conn, entry, flow, %{user: user}) when entry in [:magic_same, :magic_cross] do
@@ -195,6 +215,33 @@ defmodule YouWeb.OAuthFlowMatrixTest do
     else
       page
     end
+  end
+
+  # A native app always gets the consent page before its code (RFC 8252
+  # section 8.6): the sign-in ends at the login page of the flow, which shows
+  # the consent page to the signed-in user. Other apps get the code at once.
+  defp through_consent(conn, %{kind: :native} = flow) do
+    location = redirected_to(conn, 302)
+
+    if String.starts_with?(location, "http://127.0.0.1") do
+      flunk("a native app got a code with no consent page: #{location}")
+    end
+
+    assert login_page_of_flow?(location, flow)
+
+    page = get(conn, location)
+    assert html_response(page, 200) =~ ~s(id="authorize_form")
+    page |> post(~p"/users/log-in/authorize", %{}) |> redirected_to(302)
+  end
+
+  defp through_consent(conn, _flow), do: redirected_to(conn, 302)
+
+  defp login_page_of_flow?(location, flow) do
+    uri = URI.parse(location)
+    query = URI.decode_query(uri.query || "")
+
+    uri.path == "/users/log-in" and
+      Map.take(query, Map.keys(flow.params)) == flow.params
   end
 
   # The confirm page of an email link, then its form.

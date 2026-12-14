@@ -44,6 +44,24 @@ defmodule You.NativeAppsTest do
     end
   end
 
+  test "loopback_form/1 refuses an authority that is not exactly the host and a port" do
+    for url <- [
+          "http://127.0.0.1:abc.evil.com/cb",
+          "http://127.0.0.1:/cb",
+          "http://127.0.0.1:0/cb",
+          "http://127.0.0.1:65536/cb",
+          "http://127.0.0.1:08080/cb",
+          "http://[::1]:x/cb",
+          "http://[::1]x/cb",
+          "http://[127.0.0.1]/cb"
+        ] do
+      assert Admin.App.loopback_form(url) == :error, url
+    end
+
+    assert Admin.App.loopback_form("http://127.0.0.1:65535/cb") == {:ok, "http://127.0.0.1/cb"}
+    assert Admin.App.loopback_form("http://[::1]:1/cb") == {:ok, "http://127.0.0.1/cb"}
+  end
+
   test "loopback_form/1 writes an empty path as /" do
     assert Admin.App.loopback_form("http://127.0.0.1:8080") == {:ok, "http://127.0.0.1/"}
     assert Admin.App.loopback_form("http://[::1]:8080?x=1") == {:ok, "http://127.0.0.1/?x=1"}
@@ -119,6 +137,55 @@ defmodule You.NativeAppsTest do
                  application_type: "native",
                  callback_url: "http://127.0.0.1/loop"
                })
+    end
+  end
+
+  describe "a native app that becomes web" do
+    setup do
+      {:ok, app, nil} =
+        Admin.create_app(%{
+          slug: "grow-cli",
+          name: "Grow CLI",
+          callback_url: "http://127.0.0.1/grow",
+          application_type: "native"
+        })
+
+      %{app: app}
+    end
+
+    test "update_app/2 refuses it, because a web app needs a secret", %{app: app} do
+      assert {:error, changeset} = Admin.update_app(app, %{application_type: "web"})
+      assert %{application_type: [_]} = errors_on(changeset)
+      assert Admin.get_app!(app.id).application_type == :native
+    end
+
+    test "convert_to_web_app/2 makes a secret and returns it one time", %{app: app} do
+      assert {:ok, web, secret} = Admin.convert_to_web_app(app, %{name: "Grow Web"})
+      assert web.application_type == :web
+      assert web.name == "Grow Web"
+      assert is_binary(secret)
+      assert {:ok, %{id: id}} = You.OIDC.authenticate_client(app.slug, secret)
+      assert id == app.id
+    end
+
+    test "convert_to_web_app/2 with a stale native struct keeps the live secret", %{app: app} do
+      {:ok, _web, secret} = Admin.convert_to_web_app(app, %{})
+
+      assert {:error, changeset} = Admin.convert_to_web_app(app, %{})
+      assert %{application_type: [_]} = errors_on(changeset)
+      assert {:ok, _app} = You.OIDC.authenticate_client(app.slug, secret)
+    end
+
+    test "convert_to_web_app/2 refuses an app that is already web" do
+      {:ok, web, _secret} =
+        Admin.create_app(%{
+          slug: "web-x",
+          name: "Web X",
+          callback_url: "https://x.example.com/cb"
+        })
+
+      assert {:error, changeset} = Admin.convert_to_web_app(web, %{})
+      assert %{application_type: [_]} = errors_on(changeset)
     end
   end
 

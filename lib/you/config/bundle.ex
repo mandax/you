@@ -95,9 +95,12 @@ defmodule You.Config.Bundle do
     with :ok <- validate_payload(payload) do
       result =
         Repo.transaction(fn ->
+          {apps, rotate_secrets} = apply_apps(payload["apps"] || [])
+
           %{
             settings: apply_settings(payload["settings"] || %{}),
-            apps: apply_apps(payload["apps"] || []),
+            apps: apps,
+            rotate_secrets: rotate_secrets,
             identity_providers: apply_providers(payload["identity_providers"] || []),
             webhook_endpoints: apply_endpoints(payload["webhook_endpoints"] || []),
             email_templates: apply_email_templates(payload["email_templates"] || [])
@@ -227,13 +230,33 @@ defmodule You.Config.Bundle do
     known[key]
   end
 
+  # Returns the count of the apps that the import applied, and the slugs of
+  # the apps that got a new client secret: a new web app, or a native app
+  # that becomes web. The bundle carries no secret, so no one knows the new
+  # one, and the admin must rotate it after the import.
   defp apply_apps(apps) do
-    Enum.count(apps, fn attrs ->
-      case Repo.get_by(App, slug: attrs["slug"]) do
-        nil -> match?({:ok, _, _}, You.Admin.create_app(attrs))
-        app -> match?({:ok, _}, You.Admin.update_app(app, attrs))
-      end
-    end)
+    results =
+      Enum.map(apps, fn attrs ->
+        case Repo.get_by(App, slug: attrs["slug"]) do
+          nil -> You.Admin.create_app(attrs)
+          app -> apply_app_update(app, attrs)
+        end
+      end)
+
+    applied = Enum.count(results, &match?({:ok, _app, _secret}, &1))
+    rotate = for {:ok, app, secret} when is_binary(secret) <- results, do: app.slug
+    {applied, rotate}
+  end
+
+  defp apply_app_update(
+         %App{application_type: :native} = app,
+         %{"application_type" => type} = attrs
+       )
+       when type in ["web", :web],
+       do: You.Admin.convert_to_web_app(app, attrs)
+
+  defp apply_app_update(app, attrs) do
+    with {:ok, app} <- You.Admin.update_app(app, attrs), do: {:ok, app, nil}
   end
 
   defp apply_providers(providers) do
@@ -318,6 +341,7 @@ defmodule You.Config.Bundle do
           callback_url: attrs["callback_url"],
           first_party: first_party?,
           deletes_secret: false,
+          creates_secret: false,
           privileged?: first_party?
         }
 
@@ -326,6 +350,7 @@ defmodule You.Config.Bundle do
         changed? = fields_changed?(attrs, app, @app_fields)
         first_party? = truthy?(Map.get(attrs, "first_party", app.first_party))
         deletes_secret? = deletes_secret?(attrs, app)
+        creates_secret? = creates_secret?(attrs, app)
 
         %{
           action: if(changed?, do: :update, else: :unchanged),
@@ -333,7 +358,8 @@ defmodule You.Config.Bundle do
           callback_url: Map.get(attrs, "callback_url", app.callback_url),
           first_party: first_party?,
           deletes_secret: deletes_secret?,
-          privileged?: first_party? or deletes_secret?
+          creates_secret: creates_secret?,
+          privileged?: first_party? or deletes_secret? or creates_secret?
         }
     end
   end
@@ -351,6 +377,13 @@ defmodule You.Config.Bundle do
   end
 
   defp loopback_callback(attrs, _app), do: attrs
+
+  # A native app that becomes web gets a new client secret
+  # (`Admin.convert_to_web_app/2`) that no one knows until an admin rotates it.
+  defp creates_secret?(attrs, app) do
+    app.application_type == :native and
+      to_string(Map.get(attrs, "application_type", "native")) == "web"
+  end
 
   # A web app that becomes native loses its client secret (`App.changeset/2`),
   # which the import cannot undo.

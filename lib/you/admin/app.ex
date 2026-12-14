@@ -181,20 +181,59 @@ defmodule You.Admin.App do
   `http://127.0.0.1:<port>` and `http://127.0.0.1:<port>/` give the same form.
   """
   def loopback_form(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{scheme: "http", host: host, userinfo: nil, fragment: nil} = uri
+    uri = URI.parse(url)
+
+    case uri do
+      %URI{scheme: "http", host: host, userinfo: nil, fragment: nil}
       when host in @loopback_hosts ->
-        {:ok,
-         URI.to_string(%URI{
-           scheme: "http",
-           host: "127.0.0.1",
-           path: if(uri.path in [nil, ""], do: "/", else: uri.path),
-           query: uri.query
-         })}
+        if loopback_authority?(uri.authority), do: {:ok, loopback_url(uri)}, else: :error
 
       _ ->
         :error
     end
+  end
+
+  # `URI.parse/1` reads `127.0.0.1:abc.evil.com` as the host `127.0.0.1` on
+  # port 80. Thus the authority must be exactly a host of @loopback_hosts (an
+  # IPv6 host in brackets), with an optional port from 1 to 65535 and no
+  # leading zero.
+  defp loopback_authority?(authority) when is_binary(authority) do
+    case split_authority(authority) do
+      {host, port} -> host in @loopback_hosts and loopback_port?(port)
+      :error -> false
+    end
+  end
+
+  defp loopback_authority?(_authority), do: false
+
+  defp split_authority("[" <> rest) do
+    case String.split(rest, "]", parts: 2) do
+      [host, port] -> if String.contains?(host, ":"), do: {host, port}, else: :error
+      [_host] -> :error
+    end
+  end
+
+  defp split_authority(authority) do
+    case String.split(authority, ":", parts: 2) do
+      [host] -> {host, ""}
+      [host, port] -> {host, ":" <> port}
+    end
+  end
+
+  defp loopback_port?(""), do: true
+
+  defp loopback_port?(":" <> port),
+    do: port =~ ~r/\A[1-9][0-9]{0,4}\z/ and String.to_integer(port) <= 65_535
+
+  defp loopback_port?(_port), do: false
+
+  defp loopback_url(uri) do
+    URI.to_string(%URI{
+      scheme: "http",
+      host: "127.0.0.1",
+      path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+      query: uri.query
+    })
   end
 
   @doc "How an app's login page picks a theme. `system` follows the visitor."

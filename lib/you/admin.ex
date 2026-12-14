@@ -57,12 +57,12 @@ defmodule You.Admin do
   Returns `{:ok, app, client_secret | nil}` or `{:error, changeset}`.
   """
   def create_app(attrs) do
-    changeset = %App{} |> App.changeset(attrs) |> validate_loopback_owner()
+    changeset = App.changeset(%App{}, attrs)
     secret = unless App.native?(Ecto.Changeset.apply_changes(changeset)), do: new_secret()
 
     changeset
     |> put_secret_hash(secret)
-    |> Repo.insert()
+    |> save_app(&Repo.insert/1)
     |> case do
       {:ok, app} ->
         You.Mode.invalidate_app_cache()
@@ -423,8 +423,8 @@ defmodule You.Admin do
     result =
       app
       |> App.changeset(attrs)
-      |> validate_loopback_owner()
-      |> Repo.update()
+      |> refuse_web_without_secret(app)
+      |> save_app(&Repo.update/1)
 
     # Only on success: a rejected changeset that still emitted would put a
     # change into the audit trail that never happened.
@@ -438,6 +438,62 @@ defmodule You.Admin do
     end
 
     result
+  end
+
+  # A web app is a confidential client and needs a secret. A native app has
+  # none, so it becomes web only through `convert_to_web_app/2`, which makes
+  # a secret and returns it one time.
+  defp refuse_web_without_secret(changeset, %App{application_type: :native}) do
+    if Ecto.Changeset.get_field(changeset, :application_type) == :web do
+      Ecto.Changeset.add_error(
+        changeset,
+        :application_type,
+        "a native app becomes web only with a new client secret"
+      )
+    else
+      changeset
+    end
+  end
+
+  defp refuse_web_without_secret(changeset, _app), do: changeset
+
+  @doc """
+  Changes a `native` app to a `web` app with `attrs`, in one update, and
+  gives it a client secret. Stores the hash of the secret and returns the
+  plaintext secret one time, the same as `rotate_app_secret/1`.
+
+  Returns `{:ok, app, secret}`, or `{:error, changeset}` when the app is not
+  native or `attrs` are not valid.
+  """
+  def convert_to_web_app(%App{application_type: :native} = app, attrs) do
+    attrs = attrs |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    secret = new_secret()
+
+    app
+    |> App.changeset(Map.put(attrs, "application_type", "web"))
+    |> put_secret_hash(secret)
+    |> save_app(&update_if_native(&1, app.id))
+    |> case do
+      {:ok, app} ->
+        You.Mode.invalidate_app_cache()
+
+        :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
+          action: "convert_to_web_app",
+          app_slug: app.slug
+        })
+
+        {:ok, app, secret}
+
+      {:error, changeset} ->
+        {:error, changeset}
+    end
+  end
+
+  def convert_to_web_app(%App{} = app, _attrs) do
+    {:error,
+     app
+     |> Ecto.Changeset.change()
+     |> Ecto.Changeset.add_error(:application_type, "only a native app becomes web")}
   end
 
   @doc """
@@ -542,6 +598,32 @@ defmodule You.Admin do
     case Repo.get_by(App, callback_url: callback_url) do
       nil -> lookup_native_app_by_loopback(callback_url)
       app -> {:ok, app}
+    end
+  end
+
+  # Runs the check of validate_loopback_owner/1 and the write of the app in
+  # one transaction. The Repo uses `default_transaction_mode: :immediate`, so
+  # BEGIN takes the SQLite write lock: no other write can add a callback on
+  # the same loopback address between the check and the write. There is no
+  # rollback: a refused changeset writes nothing, and an inner rollback in
+  # the transaction of a bundle import would abort the whole import.
+  defp save_app(changeset, write) do
+    {:ok, result} =
+      Repo.transaction(fn -> changeset |> validate_loopback_owner() |> write.() end)
+
+    result
+  end
+
+  # `app` can be stale: another admin can change it to web, with a new
+  # secret, after the caller read it. The update then replaces that secret,
+  # so it applies only while the row is still native. save_app/2 runs this
+  # check and the write in one transaction with the write lock.
+  defp update_if_native(changeset, id) do
+    if Repo.exists?(from(a in App, where: a.id == ^id and a.application_type == :native)) do
+      Repo.update(changeset)
+    else
+      {:error,
+       Ecto.Changeset.add_error(changeset, :application_type, "only a native app becomes web")}
     end
   end
 

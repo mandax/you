@@ -930,7 +930,15 @@ defmodule YouWeb.ConsoleLive do
   end
 
   defp import_target(summary) do
-    Enum.map_join(summary, ", ", fn {section, count} -> "#{count} #{section}" end)
+    counts =
+      summary
+      |> Map.delete(:rotate_secrets)
+      |> Enum.map_join(", ", fn {section, count} -> "#{count} #{section}" end)
+
+    case summary[:rotate_secrets] do
+      [_ | _] = slugs -> counts <> "; rotate the client secret of " <> Enum.join(slugs, ", ")
+      _ -> counts
+    end
   end
 
   # Case-insensitive substring match across the given fields. Filtering is
@@ -3073,6 +3081,9 @@ defmodule YouWeb.ConsoleLive do
                   {a.slug} <span class="text-muted-foreground">({action_label(a.action)})</span>
                   <span :if={a.first_party} class="text-signal-down">1st-party</span>
                   <span :if={a.deletes_secret} class="text-signal-down">deletes secret</span>
+                  <span :if={a.creates_secret} class="text-signal-down">
+                    creates secret: rotate it after the import
+                  </span>
                 </dt>
                 <dd class="font-mono text-right break-all">{a.callback_url}</dd>
               </div>

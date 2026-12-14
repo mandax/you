@@ -135,9 +135,15 @@ defmodule You.OIDC do
   @doc """
   RFC 7009 revocation of `token` for an authenticated client.
 
-    * You revokes a refresh token when its app is `client_id`.
+    * You revokes a refresh token when its app is `client_id`. For a
+      `:public` client (`client_id` only), the token must also come from a
+      public (PKCE) exchange: a public client never revokes a refresh token
+      that needs the secret.
     * You revokes a JWT when its `client_id` (RFC 9068) or `aud` claim
-      names `client_id`.
+      names `client_id`. For a `:public` client, the app must also be
+      `native`: a JWT does not record how the client authenticated at the
+      exchange, and each token of a native app comes from a public exchange.
+      A web app with no secret thus revokes only its public refresh tokens.
     * A token that names no client (a refresh token with no app, or a JWT
       with neither claim, from before You bound tokens to their client)
       goes away only for a `:confidential` client, as before: a public
@@ -147,8 +153,7 @@ defmodule You.OIDC do
   and foreign tokens change nothing. Always returns `:ok`.
   """
   def revoke(token, client_id, kind) when is_binary(token) and kind in [:confidential, :public] do
-    unbound = if kind == :confidential, do: [nil], else: []
-    Accounts.revoke_refresh_token(token, client_id, [client_id | unbound])
+    Accounts.revoke_refresh_token(token, client_id, kind)
 
     case JWT.verify(token) do
       {:ok, claims} -> if jwt_revocable?(claims, client_id, kind), do: JWT.revoke(token)
@@ -163,9 +168,11 @@ defmodule You.OIDC do
   defp jwt_revocable?(claims, client_id, kind) do
     case claims["client_id"] || claims["aud"] do
       nil -> kind == :confidential
-      bound -> bound == client_id
+      bound -> bound == client_id and (kind == :confidential or native_app?(client_id))
     end
   end
+
+  defp native_app?(slug), do: match?({:ok, _app}, authenticate_public_client(slug))
 
   defp maybe_put_aud(claims, nil), do: claims
   defp maybe_put_aud(claims, client_id), do: Map.put(claims, :aud, client_id)

@@ -368,6 +368,70 @@ defmodule You.ConfigBundleTest do
       assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
     end
 
+    test "a native app that becomes web is privileged in the preview: it gets a secret" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "grow-preview",
+          name: "Grow preview",
+          callback_url: "http://127.0.0.1/grow-preview",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "grow-preview", "application_type" => "web"}]
+      }
+
+      assert {:ok, %{apps: [diff]} = preview} = Bundle.preview(payload)
+      assert diff.creates_secret
+      refute diff.deletes_secret
+      assert diff.privileged?
+      assert preview.privileged?
+    end
+
+    test "a native app that becomes web gets a new secret on import" do
+      {:ok, app, nil} =
+        Admin.create_app(%{
+          slug: "grow",
+          name: "Grow",
+          callback_url: "http://127.0.0.1/grow",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "grow", "application_type" => "web"}]
+      }
+
+      assert {:ok, summary} = Bundle.import(payload)
+      web = Admin.get_app!(app.id)
+      assert web.application_type == :web
+      assert web.client_secret_hash
+      assert summary.rotate_secrets == ["grow"]
+      assert You.Config.CLI.describe_summary(summary) =~ "rotate the client secret of grow"
+    end
+
+    test "the summary names each new web app, which has a secret that no one knows" do
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "new-web",
+            "name" => "New web",
+            "callback_url" => "https://n.example.com/cb"
+          },
+          %{
+            "slug" => "new-cli",
+            "name" => "New CLI",
+            "callback_url" => "http://127.0.0.1/new",
+            "application_type" => "native"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: 2, rotate_secrets: ["new-web"]}} = Bundle.import(payload)
+    end
+
     test "a web app that becomes native is privileged: its secret goes" do
       {:ok, _app, _secret} =
         Admin.create_app(%{slug: "was-web", name: "Was web", callback_url: "http://127.0.0.1/cb"})

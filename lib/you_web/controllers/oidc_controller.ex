@@ -1,7 +1,10 @@
 defmodule YouWeb.OIDCController do
   use YouWeb, :controller
 
+  require Logger
+
   alias You.Accounts
+  alias You.Admin
   alias You.DeviceAuthorizations
   alias You.JWT
   alias You.OIDC
@@ -42,7 +45,11 @@ defmodule YouWeb.OIDCController do
         "client_secret_post",
         "none"
       ],
-      revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+      revocation_endpoint_auth_methods_supported: [
+        "client_secret_basic",
+        "client_secret_post",
+        "none"
+      ],
       claims_supported: [
         "iss",
         "sub",
@@ -214,12 +221,25 @@ defmodule YouWeb.OIDCController do
           error_description: "Only a native app can use the device authorization grant."
         })
 
-      {:error, _reason} ->
+      {:error, :user_code_unavailable} ->
         conn
         |> put_status(:service_unavailable)
         |> json(%{
           error: "temporarily_unavailable",
           error_description: "No free user code. Try again."
+        })
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        # Only the fields and messages: the changes hold the code hashes.
+        errors = Enum.map(changeset.errors, fn {field, {message, _opts}} -> {field, message} end)
+
+        Logger.error("device authorization insert failed for #{client_id}: #{inspect(errors)}")
+
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{
+          error: "server_error",
+          error_description: "The server could not start the device authorization."
         })
     end
   end
@@ -269,9 +289,11 @@ defmodule YouWeb.OIDCController do
 
   RFC 7009 token revocation of a refresh token or a JWT (`OIDC.revoke/3`).
 
-    * A confidential client authenticates with `client_id` + `client_secret`
-      in the body, as for introspection.
-    * A public client (a `native` app) sends `client_id` alone.
+    * A confidential client authenticates with `client_id` + `client_secret`,
+      in HTTP Basic or in the body, as at the token endpoint.
+    * A public client sends `client_id` alone: a `native` app (its refresh
+      tokens and JWTs), or a web app after a PKCE exchange with no secret
+      (only the refresh tokens of its public exchanges).
 
   A client revokes only its own tokens. The spec makes the response 200 for
   each authenticated client, also when the token is unknown, malformed,
@@ -304,31 +326,39 @@ defmodule YouWeb.OIDCController do
     end
   end
 
-  defp public_revoking_client(client_id) do
-    with {:ok, app} <- OIDC.authenticate_public_client(client_id),
-         do: {:ok, app.slug, :public}
+  # A client with no secret: a native app, or a web app that revokes the
+  # tokens of its public (PKCE) exchanges. `OIDC.revoke/3` decides which
+  # tokens a public client can revoke.
+  defp public_revoking_client(client_id) when is_binary(client_id) do
+    case Admin.get_app_by_slug(client_id) do
+      %Admin.App{slug: slug} -> {:ok, slug, :public}
+      nil -> {:error, :invalid_client}
+    end
   end
 
+  defp public_revoking_client(_client_id), do: {:error, :invalid_client}
+
   defp exchange_auth_code(conn, code, verifier, client_id, authenticated?) do
-    case Accounts.consume_auth_code(code, verifier, client_authenticated: authenticated?) do
+    # The client check comes before the code is used up, so a wrong
+    # client_id never spends the code of another app.
+    case Accounts.consume_auth_code(code, verifier,
+           client_authenticated: authenticated?,
+           client_id: client_id
+         ) do
       {:ok, user, scopes, app_slug} ->
-        if issued_to?(app_slug, client_id) do
-          client_auth = if authenticated?, do: :confidential, else: :public
+        client_auth = if authenticated?, do: :confidential, else: :public
 
-          response =
-            OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
+        response =
+          OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
 
-          :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
-            user_id: user.id,
-            scopes: scopes
-          })
+        :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
+          user_id: user.id,
+          scopes: scopes
+        })
 
-          conn
-          |> put_status(:ok)
-          |> json(response)
-        else
-          exchange_failure(conn, :client_mismatch)
-        end
+        conn
+        |> put_status(:ok)
+        |> json(response)
 
       {:error, reason} ->
         exchange_failure(conn, reason)
@@ -397,9 +427,6 @@ defmodule YouWeb.OIDCController do
     |> put_status(:bad_request)
     |> json(%{error: Atom.to_string(reason)})
   end
-
-  defp issued_to?(nil, _client_id), do: true
-  defp issued_to?(app_slug, client_id), do: app_slug == client_id
 
   defp exchange_refresh_token(conn, refresh_token, client) do
     case Accounts.rotate_refresh_token(refresh_token, client) do

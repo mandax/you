@@ -306,6 +306,18 @@ defmodule YouWeb.AppLive.Show do
     end
   end
 
+  def handle_event("convert_to_web", _params, socket) do
+    # Read the app again: the page can show a native app that another admin
+    # already changed to web.
+    case socket.assigns.app.id |> Admin.get_app!() |> Admin.convert_to_web_app(%{}) do
+      {:ok, app, secret} ->
+        {:noreply, socket |> assign_app(app) |> assign(new_secret: secret)}
+
+      {:error, changeset} ->
+        {:noreply, put_flash(socket, :error, "Could not change: #{error_summary(changeset)}")}
+    end
+  end
+
   def handle_event("dismiss_secret", _params, socket) do
     {:noreply, assign(socket, new_secret: nil)}
   end
@@ -1158,6 +1170,18 @@ defmodule YouWeb.AppLive.Show do
           }
         />
       </dl>
+
+      <div :if={App.native?(@app)} class="mt-4">
+        <.button
+          id="convert-to-web"
+          variant="outline"
+          size="sm"
+          phx-click="convert_to_web"
+          data-confirm="Change this app to a web app? You get a client secret, shown one time. The callback then matches only its exact URL."
+        >
+          Change to web app
+        </.button>
+      </div>
 
       <div :if={!App.native?(@app)} class="mt-4">
         <.button

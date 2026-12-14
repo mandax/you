@@ -24,6 +24,9 @@ defmodule YouWeb.OAuthFlow do
   Completes a login for `user`. Redirects to the consumer's callback with an
   auth code when in an OAuth flow, otherwise logs the user into You.
 
+  A `native` app gets no code here: the user signs in to You, and goes to the
+  login page of the flow, which shows the consent page (`consent_first?/1`).
+
   Set the flash before calling; this only handles the session + redirect.
   """
   def complete_login(conn, user, params \\ %{}) do
@@ -34,25 +37,50 @@ defmodule YouWeb.OAuthFlow do
       nil ->
         UserAuth.log_in_user(conn, user, params)
 
-      {:code, callback_url} ->
-        record_consent_for_app(conn, user)
-        # Capture the flow keys before create_user_session renews the session.
-        scopes = get_session(conn, :scopes) || ["email"]
-        state = get_session(conn, :state)
-        code_challenge = get_session(conn, :code_challenge)
+      {:code, _callback_url} = code_flow ->
+        if consent_first?(conn) do
+          # Before create_user_session renews the session: the path carries
+          # the flow.
+          consent_page = YouWeb.AppBranding.login_path(conn)
 
-        {:ok, code} =
-          Accounts.generate_auth_code(
-            user,
-            scopes,
-            code_challenge,
-            app_slug_for_callback(conn)
-          )
-
-        conn
-        |> UserAuth.create_user_session(user, params)
-        |> redirect_with_code(callback_url, code, state)
+          conn
+          |> UserAuth.create_user_session(user, params)
+          |> redirect(to: consent_page)
+        else
+          mint_code(conn, user, params, code_flow)
+        end
     end
+  end
+
+  @doc """
+  Whether the flow in the session must show the consent page before a code
+  goes to its callback, also after a sign-in: the callback belongs to a
+  `native` app. Any local program can start a flow for a native app on its
+  own loopback port with its own PKCE challenge, so a sign-in alone is not
+  consent (RFC 8252 section 8.6).
+  """
+  def consent_first?(conn) do
+    with url when is_binary(url) <- get_session(conn, :callback_url),
+         {:ok, app} <- You.Admin.lookup_app_by_callback(url) do
+      You.Admin.App.native?(app)
+    else
+      _ -> false
+    end
+  end
+
+  defp mint_code(conn, user, params, {:code, callback_url}) do
+    record_consent_for_app(conn, user)
+    # Capture the flow keys before create_user_session renews the session.
+    scopes = get_session(conn, :scopes) || ["email"]
+    state = get_session(conn, :state)
+    code_challenge = get_session(conn, :code_challenge)
+
+    {:ok, code} =
+      Accounts.generate_auth_code(user, scopes, code_challenge, app_slug_for_callback(conn))
+
+    conn
+    |> UserAuth.create_user_session(user, params)
+    |> redirect_with_code(callback_url, code, state)
   end
 
   @doc """

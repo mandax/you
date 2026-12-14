@@ -530,9 +530,13 @@ defmodule You.Accounts do
   therefore bounded by the longest expiry any app can pin, as an upper bound
   only, and the code is checked against its own app's expiry afterwards.
 
+  With the `:client_id` option, the code must belong to that client (or to
+  no app) before You uses it up: a code that another client presents stays
+  valid for its own app, and the result is `{:error, :client_mismatch}`.
+
   Returns `{:ok, user, scopes, app_slug}`, `{:error, :invalid_grant}` (PKCE
-  failure), `{:error, :invalid_client}` (neither proof presented), or
-  `{:error, :not_found}`.
+  failure), `{:error, :invalid_client}` (neither proof presented),
+  `{:error, :client_mismatch}`, or `{:error, :not_found}`.
   """
   def consume_auth_code(code, code_verifier \\ nil, opts \\ []) when is_binary(code) do
     authenticated? = Keyword.get(opts, :client_authenticated, false)
@@ -541,6 +545,7 @@ defmodule You.Accounts do
            UserToken.verify_auth_code_query(code, You.Admin.max_code_expiry_minutes()),
          {user, token} <- Repo.one(query),
          meta = parse_meta(token.meta),
+         :ok <- code_issued_to(meta["app"], opts),
          _ = Repo.delete!(token),
          :ok <- code_fresh?(token, meta["app"]),
          :ok <- code_proof(meta["code_challenge"], code_verifier, authenticated?) do
@@ -548,6 +553,15 @@ defmodule You.Accounts do
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
+    end
+  end
+
+  defp code_issued_to(app_slug, opts) do
+    case Keyword.fetch(opts, :client_id) do
+      :error -> :ok
+      {:ok, _client_id} when is_nil(app_slug) -> :ok
+      {:ok, ^app_slug} -> :ok
+      {:ok, _client_id} -> {:error, :client_mismatch}
     end
   end
 
@@ -687,17 +701,22 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Revokes a refresh token (RFC 7009), but only when the app that it was
-  issued to is in `apps`. `nil` in `apps` stands for a token with no app (a
-  token issued before refresh tokens named their app). The caller decides
-  the list, so that one client never revokes the token of another. An
-  unknown, expired or foreign token changes nothing. Always returns `:ok`.
+  Revokes a refresh token (RFC 7009) for the client `client_id`, so that one
+  client never revokes the token of another:
+
+    * `:confidential` (the client proved its secret): a token of its app, or
+      a token with no app (from before refresh tokens named their app).
+    * `:public` (`client_id` only): a token of its app from a public (PKCE)
+      exchange. Never a token that needs the secret to refresh, and never a
+      token with no app.
+
+  An unknown, expired or foreign token changes nothing. Always returns `:ok`.
   """
-  def revoke_refresh_token(token, client_id, apps)
-      when is_binary(token) and is_binary(client_id) and is_list(apps) do
+  def revoke_refresh_token(token, client_id, kind)
+      when is_binary(token) and is_binary(client_id) and kind in [:confidential, :public] do
     case fetch_refresh_token(token) do
       {user, %UserToken{} = user_token} ->
-        if parse_meta(user_token.meta)["app"] in apps,
+        if revocable?(parse_meta(user_token.meta), client_id, kind),
           do: delete_refresh_token(user, user_token, client_id)
 
       nil ->
@@ -706,6 +725,11 @@ defmodule You.Accounts do
 
     :ok
   end
+
+  defp revocable?(meta, client_id, :confidential), do: meta["app"] in [client_id, nil]
+
+  defp revocable?(meta, client_id, :public),
+    do: meta["app"] == client_id and meta["client_auth"] == "public"
 
   defp fetch_refresh_token(token) do
     case UserToken.verify_refresh_token_query(token) do
