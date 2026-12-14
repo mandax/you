@@ -168,6 +168,14 @@ defmodule You.NativeAppsTest do
       assert id == app.id
     end
 
+    test "convert_to_web_app/2 with a stale native struct keeps the live secret", %{app: app} do
+      {:ok, _web, secret} = Admin.convert_to_web_app(app, %{})
+
+      assert {:error, changeset} = Admin.convert_to_web_app(app, %{})
+      assert %{application_type: [_]} = errors_on(changeset)
+      assert {:ok, _app} = You.OIDC.authenticate_client(app.slug, secret)
+    end
+
     test "convert_to_web_app/2 refuses an app that is already web" do
       {:ok, web, _secret} =
         Admin.create_app(%{

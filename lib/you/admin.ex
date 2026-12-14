@@ -472,7 +472,7 @@ defmodule You.Admin do
     app
     |> App.changeset(Map.put(attrs, "application_type", "web"))
     |> put_secret_hash(secret)
-    |> save_app(&Repo.update/1)
+    |> save_app(&update_if_native(&1, app.id))
     |> case do
       {:ok, app} ->
         You.Mode.invalidate_app_cache()
@@ -612,6 +612,19 @@ defmodule You.Admin do
       Repo.transaction(fn -> changeset |> validate_loopback_owner() |> write.() end)
 
     result
+  end
+
+  # `app` can be stale: another admin can change it to web, with a new
+  # secret, after the caller read it. The update then replaces that secret,
+  # so it applies only while the row is still native. save_app/2 runs this
+  # check and the write in one transaction with the write lock.
+  defp update_if_native(changeset, id) do
+    if Repo.exists?(from(a in App, where: a.id == ^id and a.application_type == :native)) do
+      Repo.update(changeset)
+    else
+      {:error,
+       Ecto.Changeset.add_error(changeset, :application_type, "only a native app becomes web")}
+    end
   end
 
   # A web callback on a loopback IP and a native callback with the same

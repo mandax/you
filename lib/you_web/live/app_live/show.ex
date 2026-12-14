@@ -307,7 +307,9 @@ defmodule YouWeb.AppLive.Show do
   end
 
   def handle_event("convert_to_web", _params, socket) do
-    case Admin.convert_to_web_app(socket.assigns.app, %{}) do
+    # Read the app again: the page can show a native app that another admin
+    # already changed to web.
+    case socket.assigns.app.id |> Admin.get_app!() |> Admin.convert_to_web_app(%{}) do
       {:ok, app, secret} ->
         {:noreply, socket |> assign_app(app) |> assign(new_secret: secret)}
 

@@ -64,6 +64,25 @@ defmodule YouWeb.AppLive.ShowTest do
     assert to =~ "/users/log-in"
   end
 
+  test "Change to web app on a stale page keeps the secret of an app that is already web",
+       %{conn: conn} do
+    {:ok, app, nil} =
+      Admin.create_app(%{
+        slug: "stale-cli",
+        name: "Stale CLI",
+        callback_url: "http://127.0.0.1/stale",
+        application_type: "native"
+      })
+
+    {:ok, lv, _html} = live(conn, ~p"/console/apps/#{app.slug}/credentials")
+    {:ok, _web, secret} = Admin.convert_to_web_app(app, %{})
+
+    lv |> element("#convert-to-web") |> render_click()
+
+    assert {:ok, _app} = You.OIDC.authenticate_client(app.slug, secret)
+    refute lv |> element("#app-secret") |> render() =~ "Copy secret"
+  end
+
   test "a native app becomes web from the credentials tab and shows its new secret one time",
        %{conn: conn} do
     {:ok, app, nil} =
