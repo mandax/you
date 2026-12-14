@@ -652,6 +652,43 @@ defmodule YouWeb.OIDCControllerTest do
       assert {client_id, aud} == {app.slug, app.slug}
     end
 
+    test "the first refresh of a token with no app binds the chain to that app", %{
+      conn: conn,
+      user: user
+    } do
+      {app_a, secret_a} = app_fixture()
+      {app_b, secret_b} = app_fixture()
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      %{"refresh_token" => bound} =
+        conn
+        |> post(~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: unbound,
+          client_id: app_a.slug,
+          client_secret: secret_a
+        )
+        |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(bound, {:confidential, app_b.slug}) ==
+               {:error, :client_mismatch}
+
+      assert %{"error" => "invalid_grant"} =
+               conn
+               |> post(~p"/oauth/token",
+                 grant_type: "refresh_token",
+                 refresh_token: bound,
+                 client_id: app_b.slug,
+                 client_secret: secret_b
+               )
+               |> json_response(400)
+
+      assert {:ok, _user, _scopes, _new, slug} =
+               Accounts.rotate_refresh_token(bound, {:confidential, app_a.slug})
+
+      assert slug == app_a.slug
+    end
+
     test "a refresh token bound to app A is refused to app B", %{conn: conn, user: user} do
       {app, secret} = app_fixture()
       refresh_token = Accounts.create_refresh_token(user, ["email"], "some-other-app")

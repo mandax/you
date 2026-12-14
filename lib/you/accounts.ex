@@ -630,7 +630,7 @@ defmodule You.Accounts do
   public exchange refreshes with the `client_id` alone, and a token from a
   confidential exchange needs the secret. A token with no app (from before
   refresh tokens named their app) goes only to a client that proves its
-  secret.
+  secret, and the new token belongs to that client.
 
   You checks the client before the rotation, so a refused request leaves the
   token valid. Returns the result of `rotate_refresh_token/1`, or
@@ -640,34 +640,37 @@ defmodule You.Accounts do
     rotate_refresh_token_if(token, &refresh_client(&1, client))
   end
 
-  # Decides a rotation for `client`. Returns the client_auth and app_type
-  # for the new token, from the check that allowed the rotation, or :deny.
-  # Thus a chain that started with no client_auth gets one at its first
-  # rotation by a known client.
+  # Decides a rotation for `client`. Returns the app, client_auth and
+  # app_type for the new token, from the check that allowed the rotation, or
+  # :deny. Thus a chain that started with no client_auth gets one at its
+  # first rotation by a known client.
   defp refresh_client(meta, client) do
     case {meta["app"], client} do
       # A token with no app (from before refresh tokens named their app)
       # names no client to compare. Only a client that proves its secret
-      # gets it: a client_id alone, or no client, proves nothing.
-      {nil, {:confidential, _slug}} ->
-        keep_client(meta)
+      # gets it, and the new token belongs to that client: no other app can
+      # use the chain after it. A client_id alone, or no client, proves
+      # nothing.
+      {nil, {:confidential, slug}} ->
+        {:allow, slug, :confidential, nil}
 
       {app, {:confidential, app}} ->
-        {:allow, :confidential, nil}
+        {:allow, app, :confidential, nil}
 
       {app, {:public, app}} ->
-        if public_token?(meta, app), do: {:allow, :public, meta["app_type"]}, else: :deny
+        if public_token?(meta, app), do: {:allow, app, :public, meta["app_type"]}, else: :deny
 
       _other ->
         :deny
     end
   end
 
-  # No check (the in-process refresh of You.IAM.Server, or a token with no
-  # app): the new token keeps what the old one records.
+  # No check: the in-process refresh of You.IAM.Server, whose trusted caller
+  # acts as the confidential client. The new token keeps the app,
+  # client_auth and app_type that the old one records.
   defp keep_client(meta) do
     client_auth = meta["client_auth"] && String.to_existing_atom(meta["client_auth"])
-    {:allow, client_auth, meta["app_type"]}
+    {:allow, meta["app"], client_auth, meta["app_type"]}
   end
 
   # Whether a token of `app` goes to a caller with `client_id` alone: only a
@@ -701,10 +704,9 @@ defmodule You.Accounts do
          {user, old_token} <- Repo.one(query) do
       meta = parse_meta(old_token.meta)
       scopes = meta["scopes"] || ["email"]
-      app_slug = meta["app"]
 
       Repo.transaction(fn ->
-        with {:allow, client_auth, app_type} <- decide.(meta),
+        with {:allow, app_slug, client_auth, app_type} <- decide.(meta),
              {1, nil} <- Repo.delete_all(from(t in UserToken, where: t.id == ^old_token.id)) do
           new_token = insert_refresh_token(user, scopes, app_slug, client_auth, app_type)
           {user, scopes, new_token, app_slug}
