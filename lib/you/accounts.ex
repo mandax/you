@@ -606,6 +606,41 @@ defmodule You.Accounts do
     end
   end
 
+  @doc """
+  Revokes a refresh token (RFC 7009), but only when it was issued to
+  `client_id`: one client never revokes the token of another. An unknown,
+  expired or foreign token changes nothing. Always returns `:ok`.
+  """
+  def revoke_refresh_token(token, client_id) when is_binary(token) and is_binary(client_id) do
+    case fetch_refresh_token(token) do
+      {user, %UserToken{} = user_token} ->
+        if parse_meta(user_token.meta)["app"] == client_id,
+          do: delete_refresh_token(user, user_token, client_id)
+
+      nil ->
+        nil
+    end
+
+    :ok
+  end
+
+  defp fetch_refresh_token(token) do
+    case UserToken.verify_refresh_token_query(token) do
+      {:ok, query} -> Repo.one(query)
+      :error -> nil
+    end
+  end
+
+  defp delete_refresh_token(user, user_token, client_id) do
+    Repo.delete_all(from t in UserToken, where: t.id == ^user_token.id)
+
+    :telemetry.execute([:you, :audit, :token, :revoke], %{}, %{
+      user_id: user.id,
+      client_id: client_id,
+      token_type: "refresh_token"
+    })
+  end
+
   ## 2FA
 
   @doc """

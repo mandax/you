@@ -599,7 +599,12 @@ defmodule YouWeb.OIDCControllerTest do
       app: app,
       secret: secret
     } do
-      %{"access_token" => access_token} = exchange_code(conn, user, ["email"])
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, app.slug)
+
+      %{"access_token" => access_token} =
+        conn
+        |> post(~p"/oauth/token", code: code, client_id: app.slug, client_secret: secret)
+        |> json_response(200)
 
       conn =
         post(conn, ~p"/oauth/revoke",
@@ -640,6 +645,36 @@ defmodule YouWeb.OIDCControllerTest do
       assert json_response(conn, 200)
     end
 
+    test "a confidential client revokes its own refresh token", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      refresh_token = Accounts.create_refresh_token(user, ["email"], app.slug)
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: secret, token: refresh_token)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(refresh_token) == {:error, :invalid}
+    end
+
+    test "a client cannot revoke a JWT bound to another client", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      %{"access_token" => other_token} = exchange_code(conn, user, ["email"])
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: secret, token: other_token)
+      |> json_response(200)
+
+      assert {:ok, _claims} = JWT.verify(other_token)
+    end
+
     test "returns 401 for invalid client credentials", %{conn: conn, app: app} do
       conn =
         post(conn, ~p"/oauth/revoke",
@@ -649,6 +684,84 @@ defmodule YouWeb.OIDCControllerTest do
         )
 
       assert %{"error" => "invalid_client"} = json_response(conn, 401)
+    end
+  end
+
+  describe "POST /oauth/revoke (public client)" do
+    setup do
+      user = AccountsFixtures.user_fixture()
+
+      {:ok, native, nil} =
+        Admin.create_app(%{
+          slug: "example-cli",
+          name: "Example CLI",
+          callback_url: "http://127.0.0.1/oauth/callback",
+          application_type: "native"
+        })
+
+      {:ok, other, nil} =
+        Admin.create_app(%{
+          slug: "other-cli",
+          name: "Other CLI",
+          callback_url: "http://127.0.0.1/other/callback",
+          application_type: "native"
+        })
+
+      %{user: user, native: native, other: other}
+    end
+
+    defp native_tokens(user, app) do
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      build_conn()
+      |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+      |> json_response(200)
+    end
+
+    test "revokes its own refresh token and access token with client_id alone", %{
+      conn: conn,
+      user: user,
+      native: native
+    } do
+      %{"access_token" => access, "refresh_token" => refresh} = native_tokens(user, native)
+
+      for token <- [refresh, access] do
+        assert conn
+               |> post(~p"/oauth/revoke", client_id: native.slug, token: token)
+               |> json_response(200) == %{}
+      end
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+      assert {:error, :revoked} = JWT.verify(access)
+    end
+
+    test "never revokes the tokens of another client", %{
+      conn: conn,
+      user: user,
+      native: native,
+      other: other
+    } do
+      %{"access_token" => access, "refresh_token" => refresh} = native_tokens(user, other)
+
+      for token <- [refresh, access] do
+        assert conn
+               |> post(~p"/oauth/revoke", client_id: native.slug, token: token)
+               |> json_response(200) == %{}
+      end
+
+      assert {:ok, _claims} = JWT.verify(access)
+
+      assert {:ok, _user, _scopes, _new, "other-cli"} = Accounts.rotate_refresh_token(refresh)
+    end
+
+    test "a web app still needs its secret", %{conn: conn} do
+      {app, _secret} = app_fixture()
+
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> post(~p"/oauth/revoke", client_id: app.slug, token: "whatever")
+               |> json_response(401)
     end
   end
 end

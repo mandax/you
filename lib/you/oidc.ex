@@ -114,6 +114,51 @@ defmodule You.OIDC do
 
   def authenticate_client(_client_id, _client_secret), do: {:error, :invalid_client}
 
+  @doc """
+  Identifies a public client by `client_id` alone: only a `native` app has no
+  secret to present. Returns `{:ok, app}` or `{:error, :invalid_client}`.
+  """
+  def authenticate_public_client(client_id) when is_binary(client_id) do
+    case Repo.get_by(App, slug: client_id) do
+      %App{application_type: :native} = app -> {:ok, app}
+      _ -> {:error, :invalid_client}
+    end
+  end
+
+  def authenticate_public_client(_client_id), do: {:error, :invalid_client}
+
+  @doc """
+  RFC 7009 revocation of `token` for an authenticated client.
+
+    * A refresh token is revoked only when it was issued to `client_id`.
+    * A JWT is revoked when its `client_id` (RFC 9068) or `aud` claim names
+      `client_id`. A JWT with neither claim (issued before You added
+      `client_id`) is revoked only for a `:confidential` client, as before:
+      a public client proves no secret, so it gets no unbound token.
+
+  One client never revokes a token that names another. Unknown, malformed
+  and foreign tokens change nothing. Always returns `:ok`.
+  """
+  def revoke(token, client_id, kind) when is_binary(token) and kind in [:confidential, :public] do
+    Accounts.revoke_refresh_token(token, client_id)
+
+    case JWT.verify(token) do
+      {:ok, claims} -> if jwt_revocable?(claims, client_id, kind), do: JWT.revoke(token)
+      {:error, _reason} -> nil
+    end
+
+    :ok
+  end
+
+  def revoke(_token, _client_id, _kind), do: :ok
+
+  defp jwt_revocable?(claims, client_id, kind) do
+    case claims["client_id"] || claims["aud"] do
+      nil -> kind == :confidential
+      bound -> bound == client_id
+    end
+  end
+
   defp maybe_put_aud(claims, nil), do: claims
   defp maybe_put_aud(claims, client_id), do: Map.put(claims, :aud, client_id)
 end

@@ -42,7 +42,18 @@ defmodule YouWeb.OIDCController do
         "client_secret_post",
         "none"
       ],
-      claims_supported: ["iss", "sub", "aud", "exp", "iat", "email", "name", "role"]
+      revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+      claims_supported: [
+        "iss",
+        "sub",
+        "aud",
+        "exp",
+        "iat",
+        "email",
+        "name",
+        "role",
+        "client_id"
+      ]
     }
 
     json(conn, config)
@@ -227,15 +238,20 @@ defmodule YouWeb.OIDCController do
   @doc """
   POST /oauth/revoke
 
-  RFC 7009 token revocation: adds the token's JTI to the blocklist. Client
-  authentication is required as for introspection; per spec the response is
-  always 200 for authenticated requests, even when the token is unknown,
-  malformed, or already revoked.
+  RFC 7009 token revocation of a refresh token or a JWT (`OIDC.revoke/3`).
+
+    * A confidential client authenticates with `client_id` + `client_secret`
+      in the body, as for introspection.
+    * A public client (a `native` app) sends `client_id` alone.
+
+  A client revokes only the tokens that were issued to it. Per the spec the
+  response is always 200 for an authenticated client, also when the token is
+  unknown, malformed, already revoked, or issued to another client.
   """
   def revoke(conn, params) do
-    case OIDC.authenticate_client(params["client_id"], params["client_secret"]) do
-      {:ok, _app} ->
-        if token = params["token"], do: JWT.revoke(token)
+    case revoking_client(params) do
+      {:ok, client_id, kind} ->
+        OIDC.revoke(params["token"], client_id, kind)
         json(conn, %{})
 
       {:error, :invalid_client} ->
@@ -243,6 +259,16 @@ defmodule YouWeb.OIDCController do
         |> put_status(:unauthorized)
         |> json(%{error: "invalid_client"})
     end
+  end
+
+  defp revoking_client(%{"client_secret" => secret} = params) do
+    with {:ok, app} <- OIDC.authenticate_client(params["client_id"], secret),
+         do: {:ok, app.slug, :confidential}
+  end
+
+  defp revoking_client(params) do
+    with {:ok, app} <- OIDC.authenticate_public_client(params["client_id"]),
+         do: {:ok, app.slug, :public}
   end
 
   defp exchange_auth_code(conn, code, verifier, client_id, authenticated?) do
