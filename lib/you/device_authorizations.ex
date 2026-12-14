@@ -199,19 +199,22 @@ defmodule You.DeviceAuthorizations do
     do: DateTime.diff(now(), last, :second) < interval
 
   defp slow_down(request) do
-    request
-    |> Ecto.Changeset.change(
-      interval: request.interval + @slow_down_step,
-      last_polled_at: now()
-    )
-    |> Repo.update!()
-
-    {:error, :slow_down}
+    record_poll(request, :slow_down, interval: request.interval + @slow_down_step)
   end
 
-  defp pending(request) do
-    request |> Ecto.Changeset.change(last_polled_at: now()) |> Repo.update!()
-    {:error, :authorization_pending}
+  defp pending(request), do: record_poll(request, :authorization_pending, [])
+
+  # `update_all` and not `Repo.update!/1`: a concurrent redeem or a cleanup
+  # can delete the row after the read above. Then no row changes, and the
+  # poll gets `invalid_grant` instead of a crash.
+  defp record_poll(request, answer, changes) do
+    case Repo.update_all(
+           from(r in DeviceAuthorization, where: r.id == ^request.id),
+           set: Keyword.put(changes, :last_polled_at, now())
+         ) do
+      {1, _} -> {:error, answer}
+      {0, _} -> {:error, :invalid_grant}
+    end
   end
 
   defp finish(request, reason) do
