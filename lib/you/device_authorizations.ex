@@ -44,6 +44,7 @@ defmodule You.DeviceAuthorizations do
   @default_scopes ["email"]
   @cleanup_grace 3_600
   @insert_attempts 3
+  @poll_tolerance 1
 
   @doc "How long a request lives, in seconds."
   def expires_in, do: @expires_in
@@ -219,10 +220,13 @@ defmodule You.DeviceAuthorizations do
 
   def poll(_device_code, _client_id), do: {:error, :invalid_grant}
 
+  # The poll times are in whole seconds, and the timer of a client has
+  # jitter. Thus a poll can seem one second early. One second of tolerance
+  # stops a `slow_down` for a client that obeys the interval.
   defp too_soon?(%DeviceAuthorization{last_polled_at: nil}), do: false
 
   defp too_soon?(%DeviceAuthorization{last_polled_at: last, interval: interval}),
-    do: DateTime.diff(now(), last, :second) < interval
+    do: DateTime.diff(now(), last, :second) < interval - @poll_tolerance
 
   defp slow_down(request) do
     record_poll(request, :slow_down, interval: request.interval + @slow_down_step)

@@ -98,6 +98,18 @@ defmodule You.DeviceAuthorizationsTest do
                {:error, :authorization_pending}
     end
 
+    test "a poll one second early because of jitter is not too fast" do
+      {started, _request} = started()
+
+      {:error, :authorization_pending} =
+        DeviceAuthorizations.poll(started.device_code, "example-cli")
+
+      age_last_poll(DeviceAuthorizations.interval() - 1)
+
+      assert DeviceAuthorizations.poll(started.device_code, "example-cli") ==
+               {:error, :authorization_pending}
+    end
+
     test "gives the tokens one time after approval", %{user: user} do
       {started, request} = started()
       assert {:ok, _} = DeviceAuthorizations.approve(request, user)
