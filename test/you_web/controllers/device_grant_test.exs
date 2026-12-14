@@ -116,8 +116,46 @@ defmodule YouWeb.DeviceGrantTest do
                |> post(~p"/oauth/token", grant_type: @grant, client_id: "example-cli")
                |> json_response(400)
 
+      assert %{"error" => "invalid_client"} =
+               conn |> poll(started.device_code, "other-cli") |> json_response(401)
+    end
+
+    test "answers invalid_client for a web app and invalid_grant for another native app", %{
+      conn: conn,
+      started: started
+    } do
+      {:ok, _web, _secret} =
+        You.Admin.create_app(%{
+          slug: "web-app",
+          name: "Web App",
+          callback_url: "https://app.example.com/cb"
+        })
+
+      {:ok, _other, nil} =
+        You.Admin.create_app(%{
+          slug: "other-cli",
+          name: "Other CLI",
+          callback_url: "http://127.0.0.1/other",
+          application_type: "native"
+        })
+
+      assert %{"error" => "invalid_client"} =
+               conn |> poll(started.device_code, "web-app") |> json_response(401)
+
       assert %{"error" => "invalid_grant"} =
                conn |> poll(started.device_code, "other-cli") |> json_response(400)
+    end
+
+    test "takes the client_id from HTTP Basic with an empty password", %{
+      conn: conn,
+      started: started
+    } do
+      conn =
+        conn
+        |> put_req_header("authorization", Plug.BasicAuth.encode_basic_auth("example-cli", ""))
+        |> post(~p"/oauth/token", grant_type: @grant, device_code: started.device_code)
+
+      assert %{"error" => "authorization_pending"} = json_response(conn, 400)
     end
   end
 end

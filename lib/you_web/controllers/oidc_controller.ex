@@ -105,12 +105,15 @@ defmodule YouWeb.OIDCController do
   code redeemed by a client other than the one it was issued to.
   """
   def create_token(conn, %{"grant_type" => @device_code_grant} = params) do
-    case params do
-      %{"device_code" => device_code, "client_id" => client_id}
-      when is_binary(device_code) and is_binary(client_id) ->
-        device_code
-        |> DeviceAuthorizations.poll(client_id)
-        |> device_token_response(conn)
+    with %{"device_code" => device_code} when is_binary(device_code) <- params,
+         client_id when is_binary(client_id) <- device_client_id(conn, params),
+         {:ok, app} <- OIDC.authenticate_public_client(client_id) do
+      device_code
+      |> DeviceAuthorizations.poll(app.slug)
+      |> device_token_response(conn)
+    else
+      {:error, :invalid_client} ->
+        reject_client(conn, "Only a native app can use the device code grant.")
 
       _ ->
         invalid_request(conn, "Missing required parameter: device_code or client_id.")
@@ -428,6 +431,17 @@ defmodule YouWeb.OIDCController do
       {:public, client_id} -> {:ok, {:public, client_id}}
       :none -> {:ok, public_client(params["client_id"])}
       error -> error
+    end
+  end
+
+  # A native app has no secret: it sends its `client_id` in the body, or in
+  # HTTP Basic with an empty password. A request with a secret is not from a
+  # native app.
+  defp device_client_id(conn, params) do
+    case presented_credentials(conn, params) do
+      {:public, client_id} -> client_id
+      :none -> params["client_id"]
+      {_client_id, _secret} -> {:error, :invalid_client}
     end
   end
 
