@@ -44,6 +44,27 @@ defmodule You.NativeAppsTest do
     end
   end
 
+  test "loopback_form/1 writes an empty path as /" do
+    assert Admin.App.loopback_form("http://127.0.0.1:8080") == {:ok, "http://127.0.0.1/"}
+    assert Admin.App.loopback_form("http://[::1]:8080?x=1") == {:ok, "http://127.0.0.1/?x=1"}
+    assert Admin.App.loopback_form("http://127.0.0.1/cb") == {:ok, "http://127.0.0.1/cb"}
+  end
+
+  test "a native app with no callback path matches a callback with no path" do
+    {:ok, app, nil} =
+      Admin.create_app(%{
+        slug: "root-cli",
+        name: "Root CLI",
+        callback_url: "http://127.0.0.1",
+        application_type: "native"
+      })
+
+    assert app.callback_url == "http://127.0.0.1/"
+    id = app.id
+    assert {:ok, %{id: ^id}} = Admin.lookup_app_by_callback("http://127.0.0.1:4100")
+    assert {:ok, %{id: ^id}} = Admin.lookup_app_by_callback("http://[::1]:4100/")
+  end
+
   describe "update_app/2" do
     test "a web app that becomes native loses its client secret" do
       {:ok, app, secret} =

@@ -177,14 +177,20 @@ defmodule You.Admin.App do
   the host as `127.0.0.1`, so that `http://[::1]:<port>/cb` and
   `http://127.0.0.1:<port>/cb` give the same form. The scheme must be `http`,
   the host an IP loopback literal, and the URL must carry no user info or
-  fragment. The path and the query stay as they are.
+  fragment. The query stays as it is. An empty path becomes `/`, so that
+  `http://127.0.0.1:<port>` and `http://127.0.0.1:<port>/` give the same form.
   """
   def loopback_form(url) when is_binary(url) do
     case URI.parse(url) do
       %URI{scheme: "http", host: host, userinfo: nil, fragment: nil} = uri
       when host in @loopback_hosts ->
         {:ok,
-         URI.to_string(%URI{scheme: "http", host: "127.0.0.1", path: uri.path, query: uri.query})}
+         URI.to_string(%URI{
+           scheme: "http",
+           host: "127.0.0.1",
+           path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+           query: uri.query
+         })}
 
       _ ->
         :error
