@@ -219,12 +219,20 @@ defmodule YouWeb.OIDCController do
           error_description: "Only a native app can use the device authorization grant."
         })
 
-      {:error, _reason} ->
+      {:error, :user_code_unavailable} ->
         conn
         |> put_status(:service_unavailable)
         |> json(%{
           error: "temporarily_unavailable",
           error_description: "No free user code. Try again."
+        })
+
+      {:error, %Ecto.Changeset{}} ->
+        conn
+        |> put_status(:internal_server_error)
+        |> json(%{
+          error: "server_error",
+          error_description: "The server could not start the device authorization."
         })
     end
   end
