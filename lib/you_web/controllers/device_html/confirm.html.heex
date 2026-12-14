@@ -1,0 +1,44 @@
+<Layouts.auth flash={@flash} current_scope={@current_scope}>
+  <div class="text-center">
+    <Layouts.auth_mark />
+    <h1 class="text-xl font-medium tracking-tight">Connect {@request.app.name}?</h1>
+    <p class="text-sm text-muted-foreground mt-2">
+      You are signed in as <strong>{@user_email}</strong>.<br />
+      <strong>{@request.app.name}</strong> on a device would like to access:
+    </p>
+  </div>
+
+  <ul class="space-y-2">
+    <li
+      :for={scope <- @request.scopes}
+      class="flex items-center gap-3 text-sm rounded-lg border border-border p-3"
+    >
+      <.icon name="lock-open" class="size-4 shrink-0 text-muted-foreground" />
+      {scope}
+    </li>
+  </ul>
+
+  <div
+    id="device_warning"
+    role="note"
+    class="flex gap-3 rounded-lg border border-border p-3 text-sm text-muted-foreground"
+  >
+    <.icon name="triangle-alert" class="size-4 shrink-0 mt-0.5" />
+    <p>
+      Approve only a code that you started yourself, on a device that you have with you.
+      If someone sent you this code, deny it.
+    </p>
+  </div>
+
+  <.form for={%{}} id="device_approve_form" action={~p"/device/decision"}>
+    <input type="hidden" name="user_code" value={@user_code} />
+    <input type="hidden" name="decision" value="approve" />
+    <.button type="submit" class="w-full">Approve</.button>
+  </.form>
+
+  <.form for={%{}} id="device_deny_form" action={~p"/device/decision"}>
+    <input type="hidden" name="user_code" value={@user_code} />
+    <input type="hidden" name="decision" value="deny" />
+    <.button type="submit" variant="outline" class="w-full">Deny</.button>
+  </.form>
+</Layouts.auth>

@@ -1,0 +1,26 @@
+<Layouts.auth flash={@flash} current_scope={@current_scope}>
+  <div class="text-center">
+    <Layouts.auth_mark />
+    <h1 class="text-xl font-medium tracking-tight">Connect a device</h1>
+    <p class="text-sm text-muted-foreground mt-2">
+      Enter the code that your device shows.
+    </p>
+  </div>
+
+  <.form for={@form} id="device_form" action={~p"/device"}>
+    <.input
+      field={@form[:user_code]}
+      type="text"
+      label="Code"
+      placeholder="XXXX-XXXX"
+      autocomplete="off"
+      autocapitalize="characters"
+      spellcheck="false"
+      required
+      autofocus
+    />
+    <.button type="submit" class="w-full">
+      Continue <span aria-hidden="true">→</span>
+    </.button>
+  </.form>
+</Layouts.auth>

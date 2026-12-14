@@ -337,6 +337,21 @@ defmodule YouWeb.Router do
     delete "/users/settings/email-2fa", UserSettingsController, :email_2fa_disable
   end
 
+  # RFC 8628 verification page: You's own surface, so canonical only, the
+  # same as `/users/settings`. A signed-in user approves the request of a
+  # device. Each POST checks a user code, so both share one rate limit.
+  scope "/", YouWeb do
+    pipe_through [:browser, :canonical_host_redirect, :require_authenticated_user]
+
+    get "/device", DeviceController, :new
+
+    scope "/" do
+      pipe_through :rate_limit_device_verification
+      post "/device", DeviceController, :confirm
+      post "/device/decision", DeviceController, :decide
+    end
+  end
+
   scope "/", YouWeb do
     pipe_through [:browser]
 
