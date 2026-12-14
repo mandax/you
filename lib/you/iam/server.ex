@@ -226,7 +226,15 @@ defmodule You.IAM.Server do
            token_bundle(
              user,
              scopes,
-             Accounts.create_refresh_token(user, scopes, app_slug, client_auth(app_slug)),
+             Accounts.create_refresh_token(
+               user,
+               scopes,
+               app_slug,
+               # The in-process caller sends no secret: a verifier makes the
+               # exchange public, as at the token endpoint. With no verifier
+               # the trusted caller counts as the confidential client.
+               You.OIDC.exchange_client_auth(is_nil(code_verifier))
+             ),
              app_slug
            )}
 
@@ -320,7 +328,7 @@ defmodule You.IAM.Server do
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
            {:ok, user} <- authenticate_credentials(params),
            :ok <- verify_login_mfa(user, params) do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, client_auth(client_id))
+        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
 
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
           user_id: user.id,
@@ -350,7 +358,7 @@ defmodule You.IAM.Server do
     result =
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
            {:ok, user} <- You.Guests.create() do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, client_auth(client_id))
+        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
 
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
           user_id: user.id,
@@ -380,7 +388,7 @@ defmodule You.IAM.Server do
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
            {:ok, guest} <- guest_from_token(jwt),
            {:ok, user} <- upgrade(guest, params) do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, client_auth(client_id))
+        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
 
         {:ok, token_bundle(user, scopes, refresh, client_id)}
       end
@@ -397,7 +405,7 @@ defmodule You.IAM.Server do
     result =
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
            {:ok, user} <- create_user(email, password) do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, client_auth(client_id))
+        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
 
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
           user_id: user.id,
@@ -475,19 +483,6 @@ defmodule You.IAM.Server do
           {:error, reason}
       end
     end)
-  end
-
-  # How the client of a refresh token counts for the refresh and revoke
-  # rules: a native app is a public client (it has no secret), any other app
-  # a confidential one. The headless grants prove the secret, and the
-  # exchange here trusts its in-process caller, so the app type decides.
-  defp client_auth(nil), do: nil
-
-  defp client_auth(app_slug) do
-    case You.Admin.get_app_by_slug(app_slug) do
-      %App{application_type: :native} -> :public
-      _app -> :confidential
-    end
   end
 
   # Verifies the app slug + secret AND that the app is trusted first-party.

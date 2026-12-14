@@ -107,6 +107,19 @@ defmodule You.IAMServerTest do
       %{native: native, web: web, secret: secret, user: AccountsFixtures.user_fixture()}
     end
 
+    test "an in-process exchange records how the code was redeemed", %{web: web, user: user} do
+      verifier = "a-verifier-of-enough-length-for-pkce-#{System.unique_integer([:positive])}"
+      challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
+      {:ok, pkce_code} = Accounts.generate_auth_code(user, ["email"], challenge, web.slug)
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, web.slug)
+
+      {:ok, _} = GenServer.call(You.IAM.Server, {:exchange_code, pkce_code, verifier})
+      {:ok, _} = GenServer.call(You.IAM.Server, {:exchange_code, code})
+
+      assert refresh_metas(user) |> Enum.map(& &1["client_auth"]) |> Enum.sort() ==
+               ["confidential", "public"]
+    end
+
     test "the code of a native app gives a public refresh token", %{native: native, user: user} do
       verifier = "a-verifier-of-enough-length-for-pkce-#{System.unique_integer([:positive])}"
       challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
@@ -143,24 +156,9 @@ defmodule You.IAMServerTest do
       :ok = Accounts.revoke_refresh_token(rt2, web.slug, :confidential)
       assert Accounts.rotate_refresh_token(rt2) == {:error, :invalid}
     end
-
-    test "a public revoke takes a native token with no client_auth, never a web one", %{
-      native: native,
-      web: web,
-      user: user
-    } do
-      native_rt = Accounts.create_refresh_token(user, ["email"], native.slug)
-      web_rt = Accounts.create_refresh_token(user, ["email"], web.slug)
-
-      :ok = Accounts.revoke_refresh_token(native_rt, native.slug, :public)
-      :ok = Accounts.revoke_refresh_token(web_rt, web.slug, :public)
-
-      assert Accounts.rotate_refresh_token(native_rt) == {:error, :invalid}
-      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(web_rt)
-    end
   end
 
-  describe "native tokens with no client_auth" do
+  describe "tokens with no client_auth" do
     setup do
       {:ok, native, nil} =
         You.Admin.create_app(%{
@@ -170,33 +168,36 @@ defmodule You.IAMServerTest do
           application_type: "native"
         })
 
-      %{native: native, user: AccountsFixtures.user_fixture()}
+      {:ok, web, _secret} =
+        You.Admin.create_app(%{
+          slug: "old-web",
+          name: "Old web",
+          callback_url: "https://old.example.com/cb"
+        })
+
+      %{native: native, web: web, user: AccountsFixtures.user_fixture()}
     end
 
-    test "refresh with client_id alone", %{native: native, user: user} do
-      rt = Accounts.create_refresh_token(user, ["email"], native.slug)
-
-      assert {:ok, _user, _scopes, rt2, _app} =
-               Accounts.rotate_refresh_token(rt, {:public, native.slug})
-
-      assert {:ok, _user, _scopes, _rt3, _app} =
-               Accounts.rotate_refresh_token(rt2, {:public, native.slug})
-    end
-
-    test "a token minted for a web app neither refreshes nor goes with client_id alone", %{
+    test "are never public: no refresh and no revoke with client_id alone", %{
       native: native,
       user: user
     } do
-      {rt, user_token} =
-        You.Accounts.UserToken.build_refresh_token(user, ["email"], native.slug, nil, "web")
-
-      You.Repo.insert!(user_token)
+      rt = Accounts.create_refresh_token(user, ["email"], native.slug)
 
       assert Accounts.rotate_refresh_token(rt, {:public, native.slug}) ==
                {:error, :client_mismatch}
 
       :ok = Accounts.revoke_refresh_token(rt, native.slug, :public)
       assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(rt)
+    end
+
+    test "a rotation records the client of the check that allowed it", %{web: web, user: user} do
+      rt = Accounts.create_refresh_token(user, ["email"], web.slug)
+
+      assert {:ok, _user, _scopes, _rt2, _app} =
+               Accounts.rotate_refresh_token(rt, {:confidential, web.slug})
+
+      assert [%{"client_auth" => "confidential"}] = refresh_metas(user)
     end
   end
 
@@ -296,5 +297,13 @@ defmodule You.IAMServerTest do
       assert {:ok, %{"role" => "admin"}} = You.JWT.verify(admin_jwt)
       assert {:ok, %{"role" => "user"}} = You.JWT.verify(user_jwt)
     end
+  end
+
+  defp refresh_metas(user) do
+    import Ecto.Query
+
+    from(t in You.Accounts.UserToken, where: t.user_id == ^user.id and t.context == "refresh")
+    |> You.Repo.all()
+    |> Enum.map(&Jason.decode!(&1.meta))
   end
 end

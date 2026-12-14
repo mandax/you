@@ -356,7 +356,7 @@ defmodule YouWeb.OIDCController do
            client_id: client_id
          ) do
       {:ok, user, scopes, app_slug} ->
-        client_auth = if authenticated?, do: :confidential, else: :public
+        client_auth = OIDC.exchange_client_auth(authenticated?)
 
         response =
           OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)

@@ -18,6 +18,9 @@ of them at once.
   now also send its `client_id` (RFC 6749 section 4.1.3). A request with a
   verifier and no `client_id` gets `400 invalid_request`, and the code
   stays unused. Add `client_id` to the exchange request before you upgrade.
+- **A build of main with native apps:** a native app's refresh token from
+  the in-process exchange of such a build no longer refreshes with the
+  `client_id` alone. Its users sign in again.
 
 ### Added
 
@@ -67,11 +70,12 @@ of them at once.
 - The refresh tokens of `You.IAM.Server` (the in-process code exchange and
   the headless grants) record how the client authenticates: public for a
   native app, confidential for any other app. A native app can refresh and
-  revoke them with its `client_id`. A native token that records nothing
-  (from an earlier release) also refreshes and goes with the `client_id`
-  alone.
-- A `null` `application_type` in the API or a bundle is the default (`web`
-  for a new app, no change for an existing app). Before, a new app with
+  revoke them with its `client_id`. The in-process code exchange records
+  how the code was redeemed: public with a PKCE verifier, confidential
+  without one. A token that records nothing is never public, and each
+  rotation records the client that the check allowed.
+- A `null` or empty `application_type` in the API or a bundle is the
+  default (`web` for a new app, no change for an existing app). Before, a new app with
   `null` failed with a database error.
 - A code exchange with the `client_id` of another app gets `invalid_grant`,
   and the code stays valid for its own app. Before, the wrong client used

@@ -615,7 +615,7 @@ defmodule You.Accounts do
   `{:ok, user, scopes, new_token, app_slug}` or `{:error, :invalid}`.
   """
   def rotate_refresh_token(token) when is_binary(token) do
-    rotate_refresh_token_if(token, fn _meta -> true end)
+    rotate_refresh_token_if(token, &keep_client/1)
   end
 
   @doc """
@@ -636,32 +636,41 @@ defmodule You.Accounts do
   `{:error, :client_mismatch}`.
   """
   def rotate_refresh_token(token, client) when is_binary(token) do
-    rotate_refresh_token_if(token, &refresh_allowed?(&1, client))
+    rotate_refresh_token_if(token, &refresh_client(&1, client))
   end
 
-  defp refresh_allowed?(meta, client) do
+  # Decides a rotation for `client`. Returns the client_auth and app_type
+  # for the new token, from the check that allowed the rotation, or :deny.
+  # Thus a chain that started with no client_auth gets one at its first
+  # rotation by a known client.
+  defp refresh_client(meta, client) do
     case {meta["app"], client} do
-      {nil, _client} -> true
-      {app, {:confidential, app}} -> true
-      {app, {:public, app}} -> public_token?(meta, app)
-      _other -> false
+      {nil, _client} ->
+        keep_client(meta)
+
+      {app, {:confidential, app}} ->
+        {:allow, :confidential, nil}
+
+      {app, {:public, app}} ->
+        if public_token?(meta, app), do: {:allow, :public, meta["app_type"]}, else: :deny
+
+      _other ->
+        :deny
     end
   end
 
-  # Whether a token of `app` goes to a caller with `client_id` alone. A token
-  # from a public exchange must keep the app type of the exchange. A token
-  # with no client_auth comes from before You recorded it on each path (the
-  # in-process exchange and the headless grants): it is public when its app
-  # is native now and was not another type at the mint. Such a token records
-  # no type, so a native app that was web at the mint is a gap that the
-  # meta cannot close.
-  defp public_token?(meta, app) do
-    case meta["client_auth"] do
-      "public" -> public_app_type?(app, meta)
-      nil -> meta["app_type"] in [nil, "native"] and app_type(app) == "native"
-      _confidential -> false
-    end
+  # No check (the in-process refresh of You.IAM.Server, or a token with no
+  # app): the new token keeps what the old one records.
+  defp keep_client(meta) do
+    client_auth = meta["client_auth"] && String.to_existing_atom(meta["client_auth"])
+    {:allow, client_auth, meta["app_type"]}
   end
+
+  # Whether a token of `app` goes to a caller with `client_id` alone: only a
+  # token from a public exchange, with the app type of the exchange. A token
+  # with no client_auth is never public.
+  defp public_token?(meta, app),
+    do: meta["client_auth"] == "public" and public_app_type?(app, meta)
 
   # A public refresh token records the type of its app at the exchange. A
   # public refresh needs the same type now: an admin who changes a native app
@@ -683,27 +692,21 @@ defmodule You.Accounts do
 
   # The check and the delete are in one transaction, and the delete must
   # change one row. Thus two calls with the same token cannot both pass.
-  defp rotate_refresh_token_if(token, allowed?) do
+  defp rotate_refresh_token_if(token, decide) do
     with {:ok, query} <- UserToken.verify_refresh_token_query(token),
          {user, old_token} <- Repo.one(query) do
       meta = parse_meta(old_token.meta)
       scopes = meta["scopes"] || ["email"]
       app_slug = meta["app"]
-      client_auth = meta["client_auth"] && String.to_existing_atom(meta["client_auth"])
 
       Repo.transaction(fn ->
-        cond do
-          not allowed?.(meta) ->
-            Repo.rollback(:client_mismatch)
-
-          Repo.delete_all(from(t in UserToken, where: t.id == ^old_token.id)) != {1, nil} ->
-            Repo.rollback(:invalid)
-
-          true ->
-            new_token =
-              insert_refresh_token(user, scopes, app_slug, client_auth, meta["app_type"])
-
-            {user, scopes, new_token, app_slug}
+        with {:allow, client_auth, app_type} <- decide.(meta),
+             {1, nil} <- Repo.delete_all(from(t in UserToken, where: t.id == ^old_token.id)) do
+          new_token = insert_refresh_token(user, scopes, app_slug, client_auth, app_type)
+          {user, scopes, new_token, app_slug}
+        else
+          :deny -> Repo.rollback(:client_mismatch)
+          _deleted -> Repo.rollback(:invalid)
         end
       end)
       |> case do
@@ -722,9 +725,8 @@ defmodule You.Accounts do
     * `:confidential` (the client proved its secret): a token of its app, or
       a token with no app (from before refresh tokens named their app).
     * `:public` (`client_id` only): a token of its app from a public (PKCE)
-      exchange, or a token of a native app that records no `client_auth`
-      (from before You recorded it on each path). Never a token that needs
-      the secret to refresh, and never a token with no app.
+      exchange. Never a token that needs the secret to refresh, never a
+      token that records no `client_auth`, and never a token with no app.
 
   An unknown, expired or foreign token changes nothing. Always returns `:ok`.
   """
