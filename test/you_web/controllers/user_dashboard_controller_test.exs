@@ -33,6 +33,22 @@ defmodule YouWeb.UserDashboardControllerTest do
       assert response =~ app.name
     end
 
+    test "shows a native app with no loopback link", %{conn: conn, user: user} do
+      {:ok, cli, nil} =
+        Admin.create_app(%{
+          slug: "example-cli",
+          name: "Example CLI",
+          callback_url: "http://127.0.0.1/cb",
+          application_type: "native"
+        })
+
+      {:ok, _} = Accounts.record_consent(user, cli, ["email"])
+
+      response = conn |> get(~p"/users/dashboard") |> html_response(200)
+      assert response =~ "Example CLI"
+      refute response =~ "127.0.0.1"
+    end
+
     test "does not show unconsented apps", %{conn: conn, other_app: other_app} do
       conn = get(conn, ~p"/users/dashboard")
       response = html_response(conn, 200)

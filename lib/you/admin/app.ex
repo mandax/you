@@ -213,8 +213,12 @@ defmodule You.Admin.App do
   Prefers the configured `launch_url`; otherwise falls back to the origin of
   the callback URL, since an app that can receive a callback can serve its own
   front door. `"#"` only when there is neither.
+
+  A `native` app with no `launch_url` has no front door: its callback is a
+  loopback port on the device of the user, so the answer is `nil`.
   """
   def launch_target(%{launch_url: url}) when is_binary(url) and url != "", do: url
+  def launch_target(%__MODULE__{application_type: :native}), do: nil
   def launch_target(%{callback_url: cb}) when is_binary(cb), do: origin(cb)
   def launch_target(_app), do: "#"
 
