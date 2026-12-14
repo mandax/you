@@ -140,7 +140,10 @@ defmodule You.OIDC do
       public (PKCE) exchange: a public client never revokes a refresh token
       that needs the secret.
     * You revokes a JWT when its `client_id` (RFC 9068) or `aud` claim
-      names `client_id`.
+      names `client_id`. For a `:public` client, the app must also be
+      `native`: a JWT does not record how the client authenticated at the
+      exchange, and each token of a native app comes from a public exchange.
+      A web app with no secret thus revokes only its public refresh tokens.
     * A token that names no client (a refresh token with no app, or a JWT
       with neither claim, from before You bound tokens to their client)
       goes away only for a `:confidential` client, as before: a public
@@ -165,9 +168,11 @@ defmodule You.OIDC do
   defp jwt_revocable?(claims, client_id, kind) do
     case claims["client_id"] || claims["aud"] do
       nil -> kind == :confidential
-      bound -> bound == client_id
+      bound -> bound == client_id and (kind == :confidential or native_app?(client_id))
     end
   end
+
+  defp native_app?(slug), do: match?({:ok, _app}, authenticate_public_client(slug))
 
   defp maybe_put_aud(claims, nil), do: claims
   defp maybe_put_aud(claims, client_id), do: Map.put(claims, :aud, client_id)

@@ -36,8 +36,9 @@ of them at once.
 
 - **Public revocation (RFC 7009).** `/oauth/revoke` accepts a client by
   `client_id` alone: a native app, or a web app after a PKCE exchange with
-  no secret. Such a client revokes only the tokens of its public exchanges,
-  never a refresh token that needs the secret. `/oauth/revoke` now also
+  no secret. A native app revokes its refresh tokens and JWTs. A web app
+  with no secret revokes only the refresh tokens of its public exchanges:
+  never a refresh token that needs the secret, and never a JWT. `/oauth/revoke` now also
   revokes refresh tokens.
   The discovery document lists `revocation_endpoint_auth_methods_supported`.
 

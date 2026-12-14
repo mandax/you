@@ -802,6 +802,17 @@ defmodule YouWeb.OIDCControllerTest do
       %{user: user, app: app, secret: secret}
     end
 
+    test "reads the client from HTTP Basic", %{conn: conn, user: user, app: app, secret: secret} do
+      token = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
+
+      conn
+      |> put_req_header("authorization", "Basic " <> Base.encode64("#{app.slug}:#{secret}"))
+      |> post(~p"/oauth/revoke", token: token)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(token) == {:error, :invalid}
+    end
+
     test "revokes a token so userinfo and verification reject it", %{
       conn: conn,
       user: user,
@@ -1023,11 +1034,11 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _user, _scopes, _new, nil} = Accounts.rotate_refresh_token(unbound)
     end
 
-    test "a public web client revokes its own tokens with client_id alone", %{
+    test "a public web client revokes its public refresh token, never a JWT", %{
       conn: conn,
       user: user
     } do
-      {app, _secret} = app_fixture()
+      {app, secret} = app_fixture()
       {verifier, challenge} = pkce_pair()
       {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
 
@@ -1036,14 +1047,22 @@ defmodule YouWeb.OIDCControllerTest do
         |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
         |> json_response(200)
 
-      for token <- [refresh, access] do
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, app.slug)
+
+      %{"access_token" => confidential_access} =
+        conn
+        |> post(~p"/oauth/token", code: code, client_id: app.slug, client_secret: secret)
+        |> json_response(200)
+
+      for token <- [refresh, access, confidential_access] do
         conn
         |> post(~p"/oauth/revoke", client_id: app.slug, token: token)
         |> json_response(200)
       end
 
       assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
-      assert {:error, :revoked} = JWT.verify(access)
+      assert {:ok, _claims} = JWT.verify(access)
+      assert {:ok, _claims} = JWT.verify(confidential_access)
     end
 
     test "a web app with no secret never revokes a confidential refresh token", %{

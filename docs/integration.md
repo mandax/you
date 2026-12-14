@@ -222,9 +222,10 @@ that check:
   refresh token's app, or the JWT's `client_id` (RFC 9068) or `aud` claim.
   The answer is always 200, also for a token of another client. A client
   with no secret (a native app, section 1.6, or a web app after a PKCE
-  exchange with no secret) sends `client_id` only. It then revokes only the
-  tokens of its public exchanges, never a refresh token that needs the
-  secret.
+  exchange with no secret) sends `client_id` only. A native app then revokes
+  its refresh tokens and JWTs. A web app with no secret revokes only the
+  refresh tokens of its public exchanges: never a refresh token that needs
+  the secret, and never a JWT. Its JWTs end at their expiry.
 - `GET /oauth/userinfo`: returns the user's profile claims for a valid
   access token.
 
