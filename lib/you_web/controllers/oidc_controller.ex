@@ -322,25 +322,26 @@ defmodule YouWeb.OIDCController do
   defp public_revoking_client(_client_id), do: {:error, :invalid_client}
 
   defp exchange_auth_code(conn, code, verifier, client_id, authenticated?) do
-    case Accounts.consume_auth_code(code, verifier, client_authenticated: authenticated?) do
+    # The client check comes before the code is used up, so a wrong
+    # client_id never spends the code of another app.
+    case Accounts.consume_auth_code(code, verifier,
+           client_authenticated: authenticated?,
+           client_id: client_id
+         ) do
       {:ok, user, scopes, app_slug} ->
-        if issued_to?(app_slug, client_id) do
-          client_auth = if authenticated?, do: :confidential, else: :public
+        client_auth = if authenticated?, do: :confidential, else: :public
 
-          response =
-            OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
+        response =
+          OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
 
-          :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
-            user_id: user.id,
-            scopes: scopes
-          })
+        :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
+          user_id: user.id,
+          scopes: scopes
+        })
 
-          conn
-          |> put_status(:ok)
-          |> json(response)
-        else
-          exchange_failure(conn, :client_mismatch)
-        end
+        conn
+        |> put_status(:ok)
+        |> json(response)
 
       {:error, reason} ->
         exchange_failure(conn, reason)
@@ -409,9 +410,6 @@ defmodule YouWeb.OIDCController do
     |> put_status(:bad_request)
     |> json(%{error: Atom.to_string(reason)})
   end
-
-  defp issued_to?(nil, _client_id), do: true
-  defp issued_to?(app_slug, client_id), do: app_slug == client_id
 
   defp exchange_refresh_token(conn, refresh_token, client) do
     case Accounts.rotate_refresh_token(refresh_token, client) do

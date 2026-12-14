@@ -234,6 +234,29 @@ defmodule YouWeb.OIDCControllerTest do
       assert id_claims["tenant_id"] == "acme"
     end
 
+    test "the code of another app stays valid for its own app", %{
+      conn: conn,
+      app: app,
+      secret: secret,
+      code: code
+    } do
+      {other, other_secret} = app_fixture()
+
+      assert %{"error" => "invalid_grant"} =
+               conn
+               |> post(~p"/oauth/token",
+                 code: code,
+                 client_id: other.slug,
+                 client_secret: other_secret
+               )
+               |> json_response(400)
+
+      assert %{"access_token" => _} =
+               conn
+               |> post(~p"/oauth/token", code: code, client_id: app.slug, client_secret: secret)
+               |> json_response(200)
+    end
+
     test "returns invalid_client for a wrong client_secret", %{
       conn: conn,
       app: app,
