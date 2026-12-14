@@ -154,6 +154,22 @@ defmodule You.NativeAppsTest do
       assert is_binary(secret)
     end
 
+    test "an empty application_type is the same as nil" do
+      assert {:ok, app, secret} =
+               Admin.create_app(%{
+                 slug: "empty-type",
+                 name: "Empty type",
+                 callback_url: "https://e.example.com/cb",
+                 application_type: ""
+               })
+
+      assert app.application_type == :web and is_binary(secret)
+
+      {:ok, native, nil} = native_app()
+      assert {:ok, native} = Admin.update_app(native, %{application_type: ""})
+      assert native.application_type == :native
+    end
+
     test "is no change at update" do
       {:ok, app, nil} = native_app()
       assert {:ok, app} = Admin.update_app(app, %{application_type: nil, name: "Renamed"})

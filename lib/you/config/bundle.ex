@@ -335,9 +335,9 @@ defmodule You.Config.Bundle do
 
     case Repo.get_by(App, slug: attrs["slug"]) do
       nil ->
-        # A new app that is not native gets a client secret that no one
-        # knows until an admin rotates it.
-        creates_secret? = bundle_type(attrs, "web") != "native"
+        # A new web app gets a client secret that no one knows until an
+        # admin rotates it. A type that is not valid creates no app.
+        creates_secret? = bundle_type(attrs, "web") == "web"
 
         %{
           action: :create,
@@ -388,12 +388,12 @@ defmodule You.Config.Bundle do
     app.application_type == :native and bundle_type(attrs, "native") == "web"
   end
 
-  # The application type that the bundle gives an app. A missing or nil
-  # type is `default`, the same as in `App.changeset/2`: the type of a new
-  # app (web), or no change for an existing app.
+  # The application type that the bundle gives an app. A missing, nil or
+  # empty type is `default`, the same as in `App.changeset/2`: the type of a
+  # new app (web), or no change for an existing app.
   defp bundle_type(attrs, default) do
     case attrs["application_type"] do
-      nil -> default
+      type when type in [nil, ""] -> default
       type -> to_string(type)
     end
   end

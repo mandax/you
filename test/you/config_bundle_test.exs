@@ -447,6 +447,30 @@ defmodule You.ConfigBundleTest do
       assert Admin.get_app_by_slug("stay-cli").application_type == :native
     end
 
+    test "creates_secret only for a new app whose type resolves to web" do
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "t-empty",
+            "name" => "E",
+            "callback_url" => "https://e.example.com/cb",
+            "application_type" => ""
+          },
+          %{
+            "slug" => "t-bad",
+            "name" => "B",
+            "callback_url" => "https://b.example.com/cb",
+            "application_type" => "desktop"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [empty, bad]}} = Bundle.preview(payload)
+      assert empty.creates_secret
+      refute bad.creates_secret
+    end
+
     test "a native app that becomes web gets a new secret on import" do
       {:ok, app, nil} =
         Admin.create_app(%{

@@ -416,12 +416,12 @@ defmodule You.Admin.App do
     )
   end
 
-  # A nil `application_type` (a JSON null in the API or a bundle) is the
-  # default at create and no change at update, the same as a missing key.
-  # Cast as nil, it would fail the NOT NULL column of the table.
+  # A nil or empty `application_type` (a JSON null or "" in the API or a
+  # bundle) is the default at create and no change at update, the same as a
+  # missing key. Cast as nil, it would fail the NOT NULL column of the table.
   defp drop_nil_application_type(attrs) when is_map(attrs) do
     Map.reject(attrs, fn {key, value} ->
-      to_string(key) == "application_type" and is_nil(value)
+      to_string(key) == "application_type" and value in [nil, ""]
     end)
   end
 
