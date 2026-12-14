@@ -416,6 +416,37 @@ defmodule You.ConfigBundleTest do
                "rotate the client secret of fresh-web after the import"
     end
 
+    test "a nil application_type is the default in the preview and the import" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "stay-cli",
+          name: "Stay CLI",
+          callback_url: "http://127.0.0.1/stay",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "nil-web",
+            "name" => "Nil web",
+            "callback_url" => "https://nil.example.com/cb",
+            "application_type" => nil
+          },
+          %{"slug" => "stay-cli", "name" => "Stay CLI 2", "application_type" => nil}
+        ]
+      }
+
+      assert {:ok, %{apps: [new, existing]}} = Bundle.preview(payload)
+      assert new.creates_secret
+      refute existing.creates_secret or existing.deletes_secret
+
+      assert {:ok, %{apps: 2, rotate_secrets: ["nil-web"]}} = Bundle.import(payload)
+      assert Admin.get_app_by_slug("nil-web").application_type == :web
+      assert Admin.get_app_by_slug("stay-cli").application_type == :native
+    end
+
     test "a native app that becomes web gets a new secret on import" do
       {:ok, app, nil} =
         Admin.create_app(%{

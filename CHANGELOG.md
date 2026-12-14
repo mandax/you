@@ -39,8 +39,8 @@ of them at once.
   no secret. A native app revokes its refresh tokens and JWTs. A web app
   with no secret revokes only the refresh tokens of its public exchanges:
   never a refresh token that needs the secret, and never a JWT. A
-  `client_id` with no secret that names no app gets the same 200, so the
-  answer does not tell which slugs exist. `/oauth/revoke` now also revokes
+  `client_id` with no secret that names no app gets 200 and revokes
+  nothing. A `client_id` is public, the same as in OAuth. `/oauth/revoke` now also revokes
   refresh tokens.
   The discovery document lists `revocation_endpoint_auth_methods_supported`.
 
@@ -67,8 +67,12 @@ of them at once.
 - The refresh tokens of `You.IAM.Server` (the in-process code exchange and
   the headless grants) record how the client authenticates: public for a
   native app, confidential for any other app. A native app can refresh and
-  revoke them with its `client_id`. A public revoke also takes a native
-  token that records nothing.
+  revoke them with its `client_id`. A native token that records nothing
+  (from an earlier release) also refreshes and goes with the `client_id`
+  alone.
+- A `null` `application_type` in the API or a bundle is the default (`web`
+  for a new app, no change for an existing app). Before, a new app with
+  `null` failed with a database error.
 - A code exchange with the `client_id` of another app gets `invalid_grant`,
   and the code stays valid for its own app. Before, the wrong client used
   up the code.

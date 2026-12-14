@@ -337,7 +337,7 @@ defmodule You.Config.Bundle do
       nil ->
         # A new app that is not native gets a client secret that no one
         # knows until an admin rotates it.
-        creates_secret? = to_string(Map.get(attrs, "application_type", "web")) != "native"
+        creates_secret? = bundle_type(attrs, "web") != "native"
 
         %{
           action: :create,
@@ -385,14 +385,24 @@ defmodule You.Config.Bundle do
   # A native app that becomes web gets a new client secret
   # (`Admin.convert_to_web_app/2`) that no one knows until an admin rotates it.
   defp creates_secret?(attrs, app) do
-    app.application_type == :native and
-      to_string(Map.get(attrs, "application_type", "native")) == "web"
+    app.application_type == :native and bundle_type(attrs, "native") == "web"
+  end
+
+  # The application type that the bundle gives an app. A missing or nil
+  # type is `default`, the same as in `App.changeset/2`: the type of a new
+  # app (web), or no change for an existing app.
+  defp bundle_type(attrs, default) do
+    case attrs["application_type"] do
+      nil -> default
+      type -> to_string(type)
+    end
   end
 
   # A web app that becomes native loses its client secret (`App.changeset/2`),
   # which the import cannot undo.
   defp deletes_secret?(attrs, app) do
-    app.client_secret_hash != nil and to_string(attrs["application_type"]) == "native"
+    app.client_secret_hash != nil and
+      bundle_type(attrs, to_string(app.application_type)) == "native"
   end
 
   defp provider_diff(attrs) do
