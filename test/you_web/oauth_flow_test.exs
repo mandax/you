@@ -99,6 +99,18 @@ defmodule YouWeb.OAuthFlowTest do
     end
   end
 
+  test "a redirect keeps the order and the repeated keys of the callback query", %{conn: conn} do
+    callback = "https://app.example.com/multi?b=2&a=1&a=3&state=registered"
+
+    location =
+      conn
+      |> init_test_session(%{})
+      |> OAuthFlow.redirect_with_error(callback, "access_denied", nil, "s9")
+      |> redirected_to()
+
+    assert URI.parse(location).query == "b=2&a=1&a=3&error=access_denied&state=s9"
+  end
+
   defp assert_query(location, expected, present) do
     uri = URI.parse(location)
     assert "#{uri.scheme}://#{uri.host}#{uri.path}" == "https://app.example.com/cb"

@@ -212,21 +212,20 @@ defmodule YouWeb.OAuthFlow do
     redirect(conn, external: with_params(callback_url, params))
   end
 
-  # Adds `params` to the query of `callback_url` (RFC 6749 section 3.1.2: the
-  # client query stays). A param of the same name replaces the value of the
-  # callback.
+  # Adds `params` to the query of `callback_url` (RFC 6749 section 3.1.2:
+  # the query of the client stays). The order and the repeated keys of the
+  # registered query stay. You removes only the keys that it sets itself.
+  @flow_keys ["code", "state", "error", "error_description"]
+
   defp with_params(callback_url, params) do
     uri = URI.parse(callback_url)
-    existing = if uri.query, do: URI.decode_query(uri.query), else: %{}
-    keys = Enum.map(params, fn {key, _value} -> Atom.to_string(key) end)
 
-    query =
-      existing
-      |> Map.drop(keys)
-      |> Enum.to_list()
-      |> Kernel.++(params)
-      |> URI.encode_query()
+    registered =
+      (uri.query || "")
+      |> URI.query_decoder()
+      |> Enum.reject(fn {key, _value} -> key in @flow_keys end)
 
+    query = URI.encode_query(registered ++ params)
     URI.to_string(%{uri | query: query})
   end
 
