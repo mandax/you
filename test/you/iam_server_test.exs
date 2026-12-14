@@ -160,6 +160,46 @@ defmodule You.IAMServerTest do
     end
   end
 
+  describe "native tokens with no client_auth" do
+    setup do
+      {:ok, native, nil} =
+        You.Admin.create_app(%{
+          slug: "old-cli",
+          name: "Old CLI",
+          callback_url: "http://127.0.0.1/old",
+          application_type: "native"
+        })
+
+      %{native: native, user: AccountsFixtures.user_fixture()}
+    end
+
+    test "refresh with client_id alone", %{native: native, user: user} do
+      rt = Accounts.create_refresh_token(user, ["email"], native.slug)
+
+      assert {:ok, _user, _scopes, rt2, _app} =
+               Accounts.rotate_refresh_token(rt, {:public, native.slug})
+
+      assert {:ok, _user, _scopes, _rt3, _app} =
+               Accounts.rotate_refresh_token(rt2, {:public, native.slug})
+    end
+
+    test "a token minted for a web app neither refreshes nor goes with client_id alone", %{
+      native: native,
+      user: user
+    } do
+      {rt, user_token} =
+        You.Accounts.UserToken.build_refresh_token(user, ["email"], native.slug, nil, "web")
+
+      You.Repo.insert!(user_token)
+
+      assert Accounts.rotate_refresh_token(rt, {:public, native.slug}) ==
+               {:error, :client_mismatch}
+
+      :ok = Accounts.revoke_refresh_token(rt, native.slug, :public)
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(rt)
+    end
+  end
+
   describe "client_credentials" do
     test "issues a service JWT for valid client_id and secret" do
       {:ok, app, secret} =

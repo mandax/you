@@ -643,8 +643,23 @@ defmodule You.Accounts do
     case {meta["app"], client} do
       {nil, _client} -> true
       {app, {:confidential, app}} -> true
-      {app, {:public, app}} -> meta["client_auth"] == "public" and public_app_type?(app, meta)
+      {app, {:public, app}} -> public_token?(meta, app)
       _other -> false
+    end
+  end
+
+  # Whether a token of `app` goes to a caller with `client_id` alone. A token
+  # from a public exchange must keep the app type of the exchange. A token
+  # with no client_auth comes from before You recorded it on each path (the
+  # in-process exchange and the headless grants): it is public when its app
+  # is native now and was not another type at the mint. Such a token records
+  # no type, so a native app that was web at the mint is a gap that the
+  # meta cannot close.
+  defp public_token?(meta, app) do
+    case meta["client_auth"] do
+      "public" -> public_app_type?(app, meta)
+      nil -> meta["app_type"] in [nil, "native"] and app_type(app) == "native"
+      _confidential -> false
     end
   end
 
@@ -729,13 +744,8 @@ defmodule You.Accounts do
 
   defp revocable?(meta, client_id, :confidential), do: meta["app"] in [client_id, nil]
 
-  # A native token with no client_auth comes from before You recorded it on
-  # each path. A native app has no secret, so its tokens are public.
-  defp revocable?(meta, client_id, :public) do
-    meta["app"] == client_id and
-      (meta["client_auth"] == "public" or
-         (is_nil(meta["client_auth"]) and app_type(client_id) == "native"))
-  end
+  defp revocable?(meta, client_id, :public),
+    do: meta["app"] == client_id and public_token?(meta, client_id)
 
   defp fetch_refresh_token(token) do
     case UserToken.verify_refresh_token_query(token) do
