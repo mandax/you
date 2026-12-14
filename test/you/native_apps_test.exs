@@ -140,6 +140,43 @@ defmodule You.NativeAppsTest do
     end
   end
 
+  describe "a nil application_type" do
+    test "is the default at create: a web app with a secret" do
+      assert {:ok, app, secret} =
+               Admin.create_app(%{
+                 slug: "nil-type",
+                 name: "Nil type",
+                 callback_url: "https://n.example.com/cb",
+                 application_type: nil
+               })
+
+      assert app.application_type == :web
+      assert is_binary(secret)
+    end
+
+    test "an empty application_type is the same as nil" do
+      assert {:ok, app, secret} =
+               Admin.create_app(%{
+                 slug: "empty-type",
+                 name: "Empty type",
+                 callback_url: "https://e.example.com/cb",
+                 application_type: ""
+               })
+
+      assert app.application_type == :web and is_binary(secret)
+
+      {:ok, native, nil} = native_app()
+      assert {:ok, native} = Admin.update_app(native, %{application_type: ""})
+      assert native.application_type == :native
+    end
+
+    test "is no change at update" do
+      {:ok, app, nil} = native_app()
+      assert {:ok, app} = Admin.update_app(app, %{application_type: nil, name: "Renamed"})
+      assert app.application_type == :native
+    end
+  end
+
   describe "a native app that becomes web" do
     setup do
       {:ok, app, nil} =
@@ -174,6 +211,75 @@ defmodule You.NativeAppsTest do
       assert {:error, changeset} = Admin.convert_to_web_app(app, %{})
       assert %{application_type: [_]} = errors_on(changeset)
       assert {:ok, _app} = You.OIDC.authenticate_client(app.slug, secret)
+    end
+
+    test "convert_to_web_app/2 audits the type change, and an update for other fields", %{
+      app: app
+    } do
+      handler = "convert-audit-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler,
+        [:you, :audit, :admin, :action],
+        fn _event, _measure, meta, _config ->
+          if meta[:app_slug] == app.slug, do: send(test_pid, {:audit, meta.action})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, _web, _secret} = Admin.convert_to_web_app(app, %{name: "Grow Renamed"})
+      assert_received {:audit, "convert_to_web_app"}
+      assert_received {:audit, "update_app"}
+    end
+
+    test "convert_to_web_app/2 audits with the slug from before the save", %{app: app} do
+      handler = "convert-slug-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler,
+        [:you, :audit, :admin, :action],
+        fn _event, _measure, meta, _config ->
+          if meta[:app_slug] in [app.slug, "grow-renamed"],
+            do: send(test_pid, {:audit, meta.action, meta.app_slug})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, _web, _secret} = Admin.convert_to_web_app(app, %{slug: "grow-renamed"})
+      assert_received {:audit, "convert_to_web_app", slug} when slug == app.slug
+      assert_received {:audit, "update_app", slug} when slug == app.slug
+    end
+
+    test "convert_to_web_app/2 on a deleted app says that it no longer exists", %{app: app} do
+      {:ok, _app} = Admin.delete_app(app)
+      assert {:error, changeset} = Admin.convert_to_web_app(app, %{})
+      assert %{id: ["no longer exists"]} = errors_on(changeset)
+    end
+
+    test "convert_to_web_app/2 with no other field emits no update_app", %{app: app} do
+      handler = "convert-audit-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler,
+        [:you, :audit, :admin, :action],
+        fn _event, _measure, meta, _config ->
+          if meta[:app_slug] == app.slug, do: send(test_pid, {:audit, meta.action})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, _web, _secret} = Admin.convert_to_web_app(app, %{})
+      assert_received {:audit, "convert_to_web_app"}
+      refute_received {:audit, "update_app"}
     end
 
     test "convert_to_web_app/2 refuses an app that is already web" do

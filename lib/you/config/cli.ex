@@ -199,11 +199,28 @@ defmodule You.Config.CLI do
       |> Enum.map(fn {section, value} -> "#{count(value)} #{section}" end)
       |> Enum.join(", ")
 
-    case summary[:rotate_secrets] do
-      [_ | _] = slugs -> counts <> "; rotate the client secret of " <> Enum.join(slugs, ", ")
-      _ -> counts
+    case new_secrets(summary) do
+      [] ->
+        counts
+
+      slugs ->
+        counts <> "; rotate the client secret of #{Enum.join(slugs, ", ")} after the import"
     end
   end
+
+  # The apps that get a client secret that no one knows: `rotate_secrets`
+  # of an import, or the apps of a preview with `creates_secret`.
+  defp new_secrets(%{rotate_secrets: slugs}), do: slugs
+
+  defp new_secrets(%{apps: apps}) when is_list(apps),
+    do:
+      for(
+        %{creates_secret: true, action: action, slug: slug} <- apps,
+        action != :unchanged,
+        do: slug
+      )
+
+  defp new_secrets(_summary), do: []
 
   defp count(value) when is_integer(value), do: value
   defp count(value) when is_list(value), do: length(value)

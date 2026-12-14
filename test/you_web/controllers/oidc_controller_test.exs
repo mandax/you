@@ -1065,6 +1065,32 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _claims} = JWT.verify(confidential_access)
     end
 
+    test "a public revoke takes the public tokens of a web app that became native", %{
+      conn: conn,
+      user: user
+    } do
+      {app, _secret} = app_fixture()
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      %{"refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+        |> json_response(200)
+
+      {:ok, _native} =
+        Admin.update_app(app, %{
+          application_type: "native",
+          callback_url: "http://127.0.0.1/became"
+        })
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, token: refresh)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+    end
+
     test "a web app with no secret never revokes a confidential refresh token", %{
       conn: conn,
       user: user
@@ -1079,10 +1105,45 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(token)
     end
 
-    test "an unknown client gets invalid_client", %{conn: conn} do
+    test "an unknown client_id with no secret gets the same 200 as a known one", %{
+      conn: conn,
+      native: native
+    } do
+      for client_id <- ["no-such-app", native.slug] do
+        assert conn
+               |> post(~p"/oauth/revoke", client_id: client_id, token: "whatever")
+               |> json_response(200) == %{}
+      end
+    end
+
+    test "an unknown client_id with a secret still gets invalid_client", %{conn: conn} do
       assert %{"error" => "invalid_client"} =
                conn
-               |> post(~p"/oauth/revoke", client_id: "no-such-app", token: "whatever")
+               |> post(~p"/oauth/revoke",
+                 client_id: "no-such-app",
+                 client_secret: "whatever",
+                 token: "whatever"
+               )
+               |> json_response(401)
+    end
+
+    test "an empty client_id gets invalid_client, in the body and in Basic", %{conn: conn} do
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> post(~p"/oauth/revoke", client_id: "", token: "whatever")
+               |> json_response(401)
+
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> put_req_header("authorization", "Basic " <> Base.encode64(":"))
+               |> post(~p"/oauth/revoke", token: "whatever")
+               |> json_response(401)
+    end
+
+    test "a request with no client_id gets invalid_client", %{conn: conn} do
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> post(~p"/oauth/revoke", token: "whatever")
                |> json_response(401)
     end
   end

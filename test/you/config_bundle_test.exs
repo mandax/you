@@ -389,6 +389,122 @@ defmodule You.ConfigBundleTest do
       assert preview.privileged?
     end
 
+    test "a new web app gets a secret: the preview marks it privileged and names it" do
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "fresh-web",
+            "name" => "Fresh",
+            "callback_url" => "https://f.example.com/cb"
+          },
+          %{
+            "slug" => "fresh-cli",
+            "name" => "Fresh CLI",
+            "callback_url" => "http://127.0.0.1/fresh",
+            "application_type" => "native"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [web, native]} = preview} = Bundle.preview(payload)
+      assert web.creates_secret and web.privileged?
+      refute native.creates_secret or native.privileged?
+      assert preview.privileged?
+
+      assert You.Config.CLI.describe_summary(preview) =~
+               "rotate the client secret of fresh-web after the import"
+    end
+
+    test "a nil application_type is the default in the preview and the import" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "stay-cli",
+          name: "Stay CLI",
+          callback_url: "http://127.0.0.1/stay",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "nil-web",
+            "name" => "Nil web",
+            "callback_url" => "https://nil.example.com/cb",
+            "application_type" => nil
+          },
+          %{"slug" => "stay-cli", "name" => "Stay CLI 2", "application_type" => nil}
+        ]
+      }
+
+      assert {:ok, %{apps: [new, existing]}} = Bundle.preview(payload)
+      assert new.creates_secret
+      refute existing.creates_secret or existing.deletes_secret
+
+      assert {:ok, %{apps: 2, rotate_secrets: ["nil-web"]}} = Bundle.import(payload)
+      assert Admin.get_app_by_slug("nil-web").application_type == :web
+      assert Admin.get_app_by_slug("stay-cli").application_type == :native
+    end
+
+    test "creates_secret only for a new app whose type resolves to web" do
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "t-empty",
+            "name" => "E",
+            "callback_url" => "https://e.example.com/cb",
+            "application_type" => ""
+          },
+          %{
+            "slug" => "t-bad",
+            "name" => "B",
+            "callback_url" => "https://b.example.com/cb",
+            "application_type" => "desktop"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [empty, bad]}} = Bundle.preview(payload)
+      assert empty.creates_secret
+      refute bad.creates_secret
+    end
+
+    test "a new web app that is not valid gets no creates_secret" do
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "no-name", "callback_url" => "https://x.example.com/cb"}]
+      }
+
+      assert {:ok, %{apps: [diff]}} = Bundle.preview(payload)
+      refute diff.creates_secret
+    end
+
+    test "a native callback with an empty type stays in its loopback form" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "loop-cli",
+          name: "Loop CLI",
+          callback_url: "http://127.0.0.1/loop",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "loop-cli",
+            "name" => "Loop CLI",
+            "callback_url" => "http://127.0.0.1:9000/loop",
+            "application_type" => ""
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
+    end
+
     test "a native app that becomes web gets a new secret on import" do
       {:ok, app, nil} =
         Admin.create_app(%{

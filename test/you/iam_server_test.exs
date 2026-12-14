@@ -1,6 +1,7 @@
 defmodule You.IAMServerTest do
   use You.DataCase, async: false
 
+  alias You.Accounts
   alias You.AccountsFixtures
 
   describe "verify_token" do
@@ -82,6 +83,129 @@ defmodule You.IAMServerTest do
       {:ok, code} = You.Accounts.generate_auth_code(user, ["email"])
       assert {:ok, %{refresh_token: rt}} = GenServer.call(You.IAM.Server, {:exchange_code, code})
       assert is_binary(rt)
+    end
+  end
+
+  describe "client_auth of the refresh tokens" do
+    setup do
+      {:ok, native, nil} =
+        You.Admin.create_app(%{
+          slug: "iam-cli",
+          name: "IAM CLI",
+          callback_url: "http://127.0.0.1/iam",
+          application_type: "native"
+        })
+
+      {:ok, web, secret} =
+        You.Admin.create_app(%{
+          slug: "iam-web",
+          name: "IAM Web",
+          callback_url: "https://iam.example.com/cb",
+          first_party: true
+        })
+
+      %{native: native, web: web, secret: secret, user: AccountsFixtures.user_fixture()}
+    end
+
+    test "an in-process exchange records client_auth from the app type, not the verifier", %{
+      native: native,
+      web: web
+    } do
+      verifier = "a-verifier-of-enough-length-for-pkce-#{System.unique_integer([:positive])}"
+      challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
+
+      exchange = fn app, challenge, verifier ->
+        user = AccountsFixtures.user_fixture()
+        {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+        {:ok, _} = GenServer.call(You.IAM.Server, {:exchange_code, code, verifier})
+        [meta] = refresh_metas(user)
+        meta["client_auth"]
+      end
+
+      assert exchange.(web, challenge, verifier) == "confidential"
+      assert exchange.(web, nil, "a junk verifier") == "confidential"
+      assert exchange.(native, nil, nil) == "public"
+      assert exchange.(native, challenge, verifier) == "public"
+    end
+
+    test "the code of a native app gives a public refresh token", %{native: native, user: user} do
+      verifier = "a-verifier-of-enough-length-for-pkce-#{System.unique_integer([:positive])}"
+      challenge = Base.url_encode64(:crypto.hash(:sha256, verifier), padding: false)
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, native.slug)
+
+      {:ok, %{refresh_token: rt}} =
+        GenServer.call(You.IAM.Server, {:exchange_code, code, verifier})
+
+      assert {:ok, _user, _scopes, rt2, _app} =
+               Accounts.rotate_refresh_token(rt, {:public, native.slug})
+
+      :ok = Accounts.revoke_refresh_token(rt2, native.slug, :public)
+      assert Accounts.rotate_refresh_token(rt2) == {:error, :invalid}
+    end
+
+    test "a headless login of a web app gives a confidential refresh token", %{
+      web: web,
+      secret: secret
+    } do
+      user = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
+
+      {:ok, %{refresh_token: rt}} =
+        GenServer.call(
+          You.IAM.Server,
+          {:password_login, web.slug, secret,
+           %{email: user.email, password: AccountsFixtures.valid_user_password()}}
+        )
+
+      :ok = Accounts.revoke_refresh_token(rt, web.slug, :public)
+
+      assert {:ok, _user, _scopes, rt2, _app} =
+               Accounts.rotate_refresh_token(rt, {:confidential, web.slug})
+
+      :ok = Accounts.revoke_refresh_token(rt2, web.slug, :confidential)
+      assert Accounts.rotate_refresh_token(rt2) == {:error, :invalid}
+    end
+  end
+
+  describe "tokens with no client_auth" do
+    setup do
+      {:ok, native, nil} =
+        You.Admin.create_app(%{
+          slug: "old-cli",
+          name: "Old CLI",
+          callback_url: "http://127.0.0.1/old",
+          application_type: "native"
+        })
+
+      {:ok, web, _secret} =
+        You.Admin.create_app(%{
+          slug: "old-web",
+          name: "Old web",
+          callback_url: "https://old.example.com/cb"
+        })
+
+      %{native: native, web: web, user: AccountsFixtures.user_fixture()}
+    end
+
+    test "are never public: no refresh and no revoke with client_id alone", %{
+      native: native,
+      user: user
+    } do
+      rt = Accounts.create_refresh_token(user, ["email"], native.slug)
+
+      assert Accounts.rotate_refresh_token(rt, {:public, native.slug}) ==
+               {:error, :client_mismatch}
+
+      :ok = Accounts.revoke_refresh_token(rt, native.slug, :public)
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(rt)
+    end
+
+    test "a rotation records the client of the check that allowed it", %{web: web, user: user} do
+      rt = Accounts.create_refresh_token(user, ["email"], web.slug)
+
+      assert {:ok, _user, _scopes, _rt2, _app} =
+               Accounts.rotate_refresh_token(rt, {:confidential, web.slug})
+
+      assert [%{"client_auth" => "confidential"}] = refresh_metas(user)
     end
   end
 
@@ -181,5 +305,13 @@ defmodule You.IAMServerTest do
       assert {:ok, %{"role" => "admin"}} = You.JWT.verify(admin_jwt)
       assert {:ok, %{"role" => "user"}} = You.JWT.verify(user_jwt)
     end
+  end
+
+  defp refresh_metas(user) do
+    import Ecto.Query
+
+    from(t in You.Accounts.UserToken, where: t.user_id == ^user.id and t.context == "refresh")
+    |> You.Repo.all()
+    |> Enum.map(&Jason.decode!(&1.meta))
   end
 end

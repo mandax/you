@@ -342,7 +342,7 @@ defmodule You.Admin.App do
 
   def changeset(app, attrs) do
     app
-    |> cast(attrs, [
+    |> cast(drop_nil_application_type(attrs), [
       :slug,
       :name,
       :callback_url,
@@ -415,6 +415,17 @@ defmodule You.Admin.App do
       message: "is already registered to another app"
     )
   end
+
+  # A nil or empty `application_type` (a JSON null or "" in the API or a
+  # bundle) is the default at create and no change at update, the same as a
+  # missing key. Cast as nil, it would fail the NOT NULL column of the table.
+  defp drop_nil_application_type(attrs) when is_map(attrs) do
+    Map.reject(attrs, fn {key, value} ->
+      to_string(key) == "application_type" and value in [nil, ""]
+    end)
+  end
+
+  defp drop_nil_application_type(attrs), do: attrs
 
   # Rejected at write time as well as filtered at read time, so an admin who
   # typos `sub` is told, rather than having it silently dropped from a token

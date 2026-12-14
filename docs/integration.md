@@ -220,7 +220,11 @@ that check:
   JWT. Call this when a user signs out of your app and you want the token
   dead immediately. A client revokes only its own tokens: You checks the
   refresh token's app, or the JWT's `client_id` (RFC 9068) or `aud` claim.
-  The answer is always 200, also for a token of another client. A client
+  The answer is 200 also for a token of another client, and for a
+  `client_id` with no secret that names no app (RFC 7009 section 2.2). A
+  `client_id` is public, the same as in OAuth: do not use it as a secret.
+  Only a wrong secret, or no `client_id` at all, gets
+  `401 invalid_client`. A client
   with no secret (a native app, section 1.6, or a web app after a PKCE
   exchange with no secret) sends `client_id` only. A native app then revokes
   its refresh tokens and JWTs. A web app with no secret revokes only the

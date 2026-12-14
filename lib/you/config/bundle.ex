@@ -335,18 +335,28 @@ defmodule You.Config.Bundle do
 
     case Repo.get_by(App, slug: attrs["slug"]) do
       nil ->
+        # A new web app gets a client secret that no one knows until an
+        # admin rotates it. Attributes that are not valid create no app.
+        creates_secret? =
+          bundle_type(attrs, "web") == "web" and App.changeset(%App{}, attrs).valid?
+
         %{
           action: :create,
           slug: attrs["slug"],
           callback_url: attrs["callback_url"],
           first_party: first_party?,
           deletes_secret: false,
-          creates_secret: false,
-          privileged?: first_party?
+          creates_secret: creates_secret?,
+          privileged?: first_party? or creates_secret?
         }
 
       app ->
-        attrs = loopback_callback(attrs, app)
+        # A nil or empty type is no change, the same as in App.changeset/2.
+        attrs =
+          attrs
+          |> Map.reject(fn {key, value} -> key == "application_type" and value in [nil, ""] end)
+          |> loopback_callback(app)
+
         changed? = fields_changed?(attrs, app, @app_fields)
         first_party? = truthy?(Map.get(attrs, "first_party", app.first_party))
         deletes_secret? = deletes_secret?(attrs, app)
@@ -368,9 +378,7 @@ defmodule You.Config.Bundle do
   # (`App.loopback_form/1`). Thus the preview compares the bundle value in
   # that form too: the same callback on another port is no change.
   defp loopback_callback(%{"callback_url" => url} = attrs, app) when is_binary(url) do
-    type = to_string(Map.get(attrs, "application_type", app.application_type))
-
-    case {type, App.loopback_form(url)} do
+    case {bundle_type(attrs, to_string(app.application_type)), App.loopback_form(url)} do
       {"native", {:ok, form}} -> Map.put(attrs, "callback_url", form)
       _ -> attrs
     end
@@ -381,14 +389,24 @@ defmodule You.Config.Bundle do
   # A native app that becomes web gets a new client secret
   # (`Admin.convert_to_web_app/2`) that no one knows until an admin rotates it.
   defp creates_secret?(attrs, app) do
-    app.application_type == :native and
-      to_string(Map.get(attrs, "application_type", "native")) == "web"
+    app.application_type == :native and bundle_type(attrs, "native") == "web"
+  end
+
+  # The application type that the bundle gives an app. A missing, nil or
+  # empty type is `default`, the same as in `App.changeset/2`: the type of a
+  # new app (web), or no change for an existing app.
+  defp bundle_type(attrs, default) do
+    case attrs["application_type"] do
+      type when type in [nil, ""] -> default
+      type -> to_string(type)
+    end
   end
 
   # A web app that becomes native loses its client secret (`App.changeset/2`),
   # which the import cannot undo.
   defp deletes_secret?(attrs, app) do
-    app.client_secret_hash != nil and to_string(attrs["application_type"]) == "native"
+    app.client_secret_hash != nil and
+      bundle_type(attrs, to_string(app.application_type)) == "native"
   end
 
   defp provider_diff(attrs) do

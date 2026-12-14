@@ -308,13 +308,23 @@ defmodule YouWeb.AppLive.Show do
 
   def handle_event("convert_to_web", _params, socket) do
     # Read the app again: the page can show a native app that another admin
-    # already changed to web.
-    case socket.assigns.app.id |> Admin.get_app!() |> Admin.convert_to_web_app(%{}) do
-      {:ok, app, secret} ->
-        {:noreply, socket |> assign_app(app) |> assign(new_secret: secret)}
+    # already changed to web, or deleted.
+    with %Admin.App{} = app <- Admin.get_app(socket.assigns.app.id),
+         {:ok, app, secret} <- Admin.convert_to_web_app(app, %{}) do
+      {:noreply, socket |> assign_app(app) |> assign(new_secret: secret)}
+    else
+      nil ->
+        {:noreply, put_flash(socket, :error, "Could not change: the app no longer exists.")}
 
       {:error, changeset} ->
-        {:noreply, put_flash(socket, :error, "Could not change: #{error_summary(changeset)}")}
+        # An error on `id`: another admin deleted the app between the read
+        # and the update.
+        reason =
+          if changeset.errors[:id],
+            do: "the app no longer exists.",
+            else: error_summary(changeset)
+
+        {:noreply, put_flash(socket, :error, "Could not change: #{reason}")}
     end
   end
 

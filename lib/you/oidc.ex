@@ -120,6 +120,16 @@ defmodule You.OIDC do
   def authenticate_client(_client_id, _client_secret), do: {:error, :invalid_client}
 
   @doc """
+  How a code exchange authenticated its client, for the refresh token that
+  it gets (OAuth 2.1): `:confidential` when the client proved its secret,
+  `:public` when it redeemed the code with a PKCE verifier and no secret.
+  Only the token endpoint uses it: the in-process exchange of
+  `You.IAM.Server` takes client_auth from the app type.
+  """
+  def exchange_client_auth(true), do: :confidential
+  def exchange_client_auth(false), do: :public
+
+  @doc """
   Identifies a public client by `client_id` alone: only a `native` app has no
   secret to present. Returns `{:ok, app}` or `{:error, :invalid_client}`.
   """

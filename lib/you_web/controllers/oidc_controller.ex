@@ -297,12 +297,21 @@ defmodule YouWeb.OIDCController do
 
   A client revokes only its own tokens. The spec makes the response 200 for
   each authenticated client, also when the token is unknown, malformed,
-  already revoked, or the token of another client.
+  already revoked, or the token of another client. A `client_id` with no
+  secret that names no app also gets 200 and revokes nothing (RFC 7009
+  section 2.2). A `client_id` is a public identifier, the same as in OAuth
+  (RFC 6749 section 2.2): other endpoints show which apps exist. Only a
+  wrong secret, or no `client_id` at all, gets 401 `invalid_client`.
   """
   def revoke(conn, params) do
     case revoking_client(conn, params) do
       {:ok, client_id, kind} ->
         OIDC.revoke(params["token"], client_id, kind)
+        json(conn, %{})
+
+      # RFC 7009 section 2.2: an unknown client_id with no secret revokes
+      # nothing, and gets the 200 of an invalid token.
+      :unknown_public_client ->
         json(conn, %{})
 
       {:error, :invalid_client} ->
@@ -329,10 +338,14 @@ defmodule YouWeb.OIDCController do
   # A client with no secret: a native app, or a web app that revokes the
   # tokens of its public (PKCE) exchanges. `OIDC.revoke/3` decides which
   # tokens a public client can revoke.
+  # An unknown `client_id` revokes nothing, with the answer of a known one.
+  # An empty one is no client at all.
+  defp public_revoking_client(""), do: {:error, :invalid_client}
+
   defp public_revoking_client(client_id) when is_binary(client_id) do
     case Admin.get_app_by_slug(client_id) do
       %Admin.App{slug: slug} -> {:ok, slug, :public}
-      nil -> {:error, :invalid_client}
+      nil -> :unknown_public_client
     end
   end
 
@@ -346,7 +359,7 @@ defmodule YouWeb.OIDCController do
            client_id: client_id
          ) do
       {:ok, user, scopes, app_slug} ->
-        client_auth = if authenticated?, do: :confidential, else: :public
+        client_auth = OIDC.exchange_client_auth(authenticated?)
 
         response =
           OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
