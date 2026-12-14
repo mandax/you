@@ -14,6 +14,8 @@ defmodule YouWeb.UserResetPasswordController do
         conn
       end
 
+    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
+
     conn =
       if param_scopes = params["scope"] do
         scopes = String.split(param_scopes, " ")
@@ -33,27 +35,14 @@ defmodule YouWeb.UserResetPasswordController do
 
   def create(conn, %{"user" => %{"email" => email}}) do
     if user = Accounts.get_user_by_email(email) do
-      callback_url = get_session(conn, :callback_url)
-      scopes = get_session(conn, :scopes)
       app_slug = get_session(conn, :branding_app_slug)
 
-      url_fun =
-        fn token ->
-          base = RequestURL.url(conn, ~p"/users/reset-password/#{token}")
-          extra = []
+      link_params =
+        conn
+        |> YouWeb.OAuthFlow.link_params()
+        |> then(&if(app_slug, do: Map.put(&1, "app", app_slug), else: &1))
 
-          extra =
-            if callback_url, do: ["callback_url=#{URI.encode(callback_url)}" | extra], else: extra
-
-          extra = if scopes, do: ["scope=#{Enum.join(scopes, "+")}" | extra], else: extra
-          extra = if app_slug, do: ["app=#{URI.encode(app_slug)}" | extra], else: extra
-
-          if extra == [] do
-            base
-          else
-            base <> "?" <> Enum.join(extra, "&")
-          end
-        end
+      url_fun = &RequestURL.url(conn, ~p"/users/reset-password/#{&1}?#{link_params}")
 
       Accounts.deliver_user_reset_password_instructions(user, url_fun)
     end
@@ -82,12 +71,7 @@ defmodule YouWeb.UserResetPasswordController do
         conn
       end
 
-    conn =
-      if challenge = params["code_challenge"] do
-        put_session(conn, :code_challenge, challenge)
-      else
-        conn
-      end
+    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
 
     conn = YouWeb.AppBranding.put_app_param(conn, params)
 

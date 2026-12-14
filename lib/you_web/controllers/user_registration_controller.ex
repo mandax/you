@@ -15,6 +15,8 @@ defmodule YouWeb.UserRegistrationController do
         conn
       end
 
+    conn = YouWeb.OAuthFlow.put_link_params(conn, params)
+
     conn =
       if param_scopes = params["scope"] do
         scopes = String.split(param_scopes, " ")
@@ -35,22 +37,10 @@ defmodule YouWeb.UserRegistrationController do
   end
 
   def create(conn, %{"user" => user_params}) do
-    callback_url = get_session(conn, :callback_url)
-    scopes = get_session(conn, :scopes)
-
     case Accounts.register_user(user_params) do
       {:ok, user} ->
-        url_fun =
-          if callback_url do
-            fn token ->
-              base = RequestURL.url(conn, ~p"/users/log-in/#{token}")
-              extra = ["callback_url=#{URI.encode(callback_url)}"]
-              extra = if scopes, do: ["scope=#{Enum.join(scopes, "+")}" | extra], else: extra
-              base <> "?" <> Enum.join(extra, "&")
-            end
-          else
-            &RequestURL.url(conn, ~p"/users/log-in/#{&1}")
-          end
+        link_params = YouWeb.OAuthFlow.link_params(conn)
+        url_fun = &RequestURL.url(conn, ~p"/users/log-in/#{&1}?#{link_params}")
 
         {:ok, _} = Accounts.deliver_login_instructions(user, url_fun)
 

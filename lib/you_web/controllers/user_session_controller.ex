@@ -143,27 +143,7 @@ defmodule YouWeb.UserSessionController do
   defp reject_disabled_method(conn) do
     conn
     |> put_flash(:error, "That sign-in method is not available for this application.")
-    |> redirect(to: ~p"/users/log-in?#{oauth_link_params(conn)}")
-  end
-
-  # The OAuth params stashed in the session, as a query map for embedding in
-  # the magic-link URL. Omits blanks; none are secrets. The code_verifier
-  # never leaves the consumer.
-  defp oauth_link_params(conn) do
-    scope =
-      case get_session(conn, :scopes) do
-        list when is_list(list) -> Enum.join(list, " ")
-        _ -> nil
-      end
-
-    %{
-      "callback_url" => get_session(conn, :callback_url),
-      "state" => get_session(conn, :state),
-      "code_challenge" => get_session(conn, :code_challenge),
-      "scope" => scope
-    }
-    |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
-    |> Map.new()
+    |> redirect(to: ~p"/users/log-in?#{YouWeb.OAuthFlow.link_params(conn)}")
   end
 
   # magic link login
@@ -236,7 +216,7 @@ defmodule YouWeb.UserSessionController do
       # Carry the OAuth params in the magic-link URL, not just the session:
       # the link is usually opened in a different context (email client, other
       # device) where the session that stashed callback_url/state/PKCE is gone.
-      link_params = oauth_link_params(conn)
+      link_params = YouWeb.OAuthFlow.link_params(conn)
 
       Accounts.deliver_login_instructions(
         user,

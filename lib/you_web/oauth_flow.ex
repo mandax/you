@@ -112,6 +112,44 @@ defmodule YouWeb.OAuthFlow do
     end
   end
 
+  @doc """
+  The OAuth params of the flow in the session, as a query map for a link in
+  an email (magic link, sign-up, password reset). The user often opens the
+  link in another browser, where the session is gone, so the link must carry
+  the flow. The map omits blank values. No value is a secret: the
+  code_verifier stays with the app.
+  """
+  def link_params(conn) do
+    scope =
+      case get_session(conn, :scopes) do
+        list when is_list(list) -> Enum.join(list, " ")
+        _ -> nil
+      end
+
+    %{
+      "callback_url" => get_session(conn, :callback_url),
+      "state" => get_session(conn, :state),
+      "code_challenge" => get_session(conn, :code_challenge),
+      "scope" => scope
+    }
+    |> Enum.reject(fn {_key, value} -> is_nil(value) or value == "" end)
+    |> Map.new()
+  end
+
+  @doc """
+  Stores the `code_challenge` and the `state` of the request in the session,
+  for a page that continues the flow (sign-up, password reset). A value that
+  the request does not carry stays as it is.
+  """
+  def put_link_params(conn, params) do
+    Enum.reduce([code_challenge: "code_challenge", state: "state"], conn, fn {key, param}, conn ->
+      case params[param] do
+        value when is_binary(value) -> put_session(conn, key, value)
+        _ -> conn
+      end
+    end)
+  end
+
   # Where the flow in the session ends: `{:code, url}` for a registered
   # callback, `{:refuse, url}` for a native app without a PKCE challenge, or
   # nil for a first-party login.

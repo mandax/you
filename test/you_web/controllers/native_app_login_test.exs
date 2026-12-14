@@ -5,6 +5,8 @@ defmodule YouWeb.NativeAppLoginTest do
   """
   use YouWeb.ConnCase, async: true
 
+  import Swoosh.TestAssertions
+
   alias You.AccountsFixtures
 
   @loopback "http://127.0.0.1:53682/oauth/callback"
@@ -78,6 +80,53 @@ defmodule YouWeb.NativeAppLoginTest do
 
       assert_pkce_error(location, "s3")
     end
+  end
+
+  describe "an emailed link opened in another browser" do
+    @flow %{callback_url: @loopback, code_challenge: "challenge", state: "s4"}
+
+    test "the sign-up link keeps the PKCE challenge and the state", %{conn: conn} do
+      flush_emails()
+
+      conn
+      |> get(~p"/users/register", @flow)
+      |> post(~p"/users/register", %{"user" => %{"email" => "new@example.com"}})
+
+      assert_link_keeps_flow()
+    end
+
+    test "the reset link keeps the PKCE challenge and the state", %{conn: conn, user: user} do
+      flush_emails()
+
+      conn
+      |> get(~p"/users/reset-password", @flow)
+      |> post(~p"/users/reset-password", %{"user" => %{"email" => user.email}})
+
+      assert_link_keeps_flow()
+    end
+  end
+
+  defp flush_emails do
+    receive do
+      {:email, _} -> flush_emails()
+    after
+      0 -> :ok
+    end
+  end
+
+  defp assert_link_keeps_flow do
+    assert_email_sent(fn email ->
+      [url] = Regex.run(~r{https?://\S+}, email.text_body)
+      send(self(), {:link, URI.parse(url)})
+      true
+    end)
+
+    assert_receive {:link, uri}
+
+    assert %{"code_challenge" => "challenge", "state" => "s4", "callback_url" => @loopback} =
+             URI.decode_query(uri.query)
+
+    assert build_conn() |> get(uri.path <> "?" <> uri.query) |> html_response(200)
   end
 
   defp assert_pkce_error(location, state) do
