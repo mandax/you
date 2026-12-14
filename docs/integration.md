@@ -120,8 +120,11 @@ refresh token belongs to the app that got it, and only that app can use it:
   web app and no secret gets `invalid_grant`. The refresh token stays valid
   for its own app.
 
-A refresh token from before this release names no app. Any caller can use it,
-as before.
+A refresh token from before this release names no app. `/oauth/token` gives
+it to no client, also not to one that proves its secret: the user never
+chose that app, so the user signs in again. Only the in-process refresh of
+`You.IAM.Server` (section 2) still rotates such a token, and the chain stays
+without an app.
 
 ### 1.4 Verifying the JWT locally, with no call to You
 
@@ -223,7 +226,7 @@ that check:
   The answer is 200 also for a token of another client, and for a
   `client_id` with no secret that names no app (RFC 7009 section 2.2). A
   `client_id` is public, the same as in OAuth: do not use it as a secret.
-  Only a wrong secret, or no `client_id` at all, gets
+  Only a wrong secret, no `client_id` at all, or an empty `client_id` gets
   `401 invalid_client`. A client
   with no secret (a native app, section 1.6, or a web app after a PKCE
   exchange with no secret) sends `client_id` only. A native app then revokes
@@ -359,6 +362,7 @@ config :you_sdk, node: :"you@you.example.com"
 
 You.SDK.exchange_code(code, code_verifier: verifier)
 # => {:ok, %{user_id: 1, email: "alice@example.com", jwt: "eyJ..."}}
+# A code with no app => {:error, :no_app}
 
 You.SDK.verify_token(jwt)
 # => {:ok, %{user_id: 1, email: "...", role: "user"}}
