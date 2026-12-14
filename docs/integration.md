@@ -369,6 +369,12 @@ The rules are non-negotiable:
 - **Keep the cookie secret**; treat it like a root credential shared by
   every consumer.
 
+`{:refresh, refresh_token}` does no client check, unlike the refresh grant
+of `/oauth/token` (section 1.3). The message names no client, and a
+connected node can already run any code in You, so a client check adds no
+protection there. The message keeps its contract so that existing
+`You.SDK` callers continue to work.
+
 Operational details (ports, cookie rotation, firewalling) are in
 [ops/erlang-distribution.md](ops/erlang-distribution.md).
 
