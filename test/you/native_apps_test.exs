@@ -176,6 +176,48 @@ defmodule You.NativeAppsTest do
       assert {:ok, _app} = You.OIDC.authenticate_client(app.slug, secret)
     end
 
+    test "convert_to_web_app/2 audits the type change, and an update for other fields", %{
+      app: app
+    } do
+      handler = "convert-audit-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler,
+        [:you, :audit, :admin, :action],
+        fn _event, _measure, meta, _config ->
+          if meta[:app_slug] == app.slug, do: send(test_pid, {:audit, meta.action})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, _web, _secret} = Admin.convert_to_web_app(app, %{name: "Grow Renamed"})
+      assert_received {:audit, "convert_to_web_app"}
+      assert_received {:audit, "update_app"}
+    end
+
+    test "convert_to_web_app/2 with no other field emits no update_app", %{app: app} do
+      handler = "convert-audit-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach(
+        handler,
+        [:you, :audit, :admin, :action],
+        fn _event, _measure, meta, _config ->
+          if meta[:app_slug] == app.slug, do: send(test_pid, {:audit, meta.action})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, _web, _secret} = Admin.convert_to_web_app(app, %{})
+      assert_received {:audit, "convert_to_web_app"}
+      refute_received {:audit, "update_app"}
+    end
+
     test "convert_to_web_app/2 refuses an app that is already web" do
       {:ok, web, _secret} =
         Admin.create_app(%{

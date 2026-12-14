@@ -471,9 +471,13 @@ defmodule You.Admin do
   def convert_to_web_app(%App{application_type: :native} = app, attrs) do
     attrs = attrs |> Map.new(fn {key, value} -> {to_string(key), value} end)
     secret = new_secret()
+    changeset = App.changeset(app, Map.put(attrs, "application_type", "web"))
+    # The same update can change other fields (an API PATCH with a new name,
+    # a bundle import). They get the update_app event that an ordinary update
+    # gets, so a filter on update_app still sees each change of an app.
+    other_fields? = Map.drop(changeset.changes, [:application_type]) != %{}
 
-    app
-    |> App.changeset(Map.put(attrs, "application_type", "web"))
+    changeset
     |> put_secret_hash(secret)
     |> save_app(&update_if_native(&1, app.id))
     |> case do
@@ -484,6 +488,13 @@ defmodule You.Admin do
           action: "convert_to_web_app",
           app_slug: app.slug
         })
+
+        if other_fields? do
+          :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
+            action: "update_app",
+            app_slug: app.slug
+          })
+        end
 
         {:ok, app, secret}
 
