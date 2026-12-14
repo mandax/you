@@ -613,6 +613,11 @@ defmodule You.Accounts do
   Rotates a refresh token: validates it, deletes it (single-use), and issues a
   fresh one for the same user and scopes. Returns
   `{:ok, user, scopes, new_token, app_slug}` or `{:error, :invalid}`.
+
+  This is the in-process refresh of `You.IAM.Server`, with no client check:
+  its trusted caller acts as the confidential client. A legacy token with
+  no app stays without an app here, and works only in process. HTTP clients
+  use `rotate_refresh_token/2`, which refuses such a token.
   """
   def rotate_refresh_token(token) when is_binary(token) do
     rotate_refresh_token_if(token, &keep_client/1)
@@ -629,8 +634,9 @@ defmodule You.Accounts do
   client authenticated when it got the token (OAuth 2.1): a token from a
   public exchange refreshes with the `client_id` alone, and a token from a
   confidential exchange needs the secret. A token with no app (from before
-  refresh tokens named their app) goes only to a client that proves its
-  secret, and the new token belongs to that client.
+  refresh tokens named their app) goes to no client here: its user signs in
+  again. Only `rotate_refresh_token/1` (the in-process refresh) still
+  rotates it.
 
   You checks the client before the rotation, so a refused request leaves the
   token valid. Returns the result of `rotate_refresh_token/1`, or
@@ -647,12 +653,11 @@ defmodule You.Accounts do
   defp refresh_client(meta, client) do
     case {meta["app"], client} do
       # A token with no app (from before refresh tokens named their app)
-      # names no client to compare. Only a client that proves its secret
-      # gets it, and the new token belongs to that client: no other app can
-      # use the chain after it. A client_id alone, or no client, proves
-      # nothing.
-      {nil, {:confidential, slug}} ->
-        {:allow, slug, :confidential, nil}
+      # names no client to compare, so no HTTP client gets it, also not one
+      # that proves its secret: the user never chose that app. Only the
+      # in-process refresh (`rotate_refresh_token/1`) still rotates it.
+      {nil, _client} ->
+        :deny
 
       {app, {:confidential, app}} ->
         {:allow, app, :confidential, nil}
@@ -667,7 +672,8 @@ defmodule You.Accounts do
 
   # No check: the in-process refresh of You.IAM.Server, whose trusted caller
   # acts as the confidential client. The new token keeps the app,
-  # client_auth and app_type that the old one records.
+  # client_auth and app_type that the old one records, so a legacy chain
+  # with no app stays unbound and works only in process.
   defp keep_client(meta) do
     client_auth = meta["client_auth"] && String.to_existing_atom(meta["client_auth"])
     {:allow, meta["app"], client_auth, meta["app_type"]}

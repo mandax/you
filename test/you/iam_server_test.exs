@@ -66,7 +66,7 @@ defmodule You.IAMServerTest do
   describe "exchange_code" do
     test "returns JWT for valid auth code" do
       user = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
-      {:ok, code} = You.Accounts.generate_auth_code(user)
+      {:ok, code} = app_code(user)
 
       assert {:ok, info} = GenServer.call(You.IAM.Server, {:exchange_code, code})
       assert info.user_id == user.id
@@ -80,9 +80,17 @@ defmodule You.IAMServerTest do
 
     test "issues a refresh token" do
       user = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
-      {:ok, code} = You.Accounts.generate_auth_code(user, ["email"])
+      {:ok, code} = app_code(user, ["email"])
       assert {:ok, %{refresh_token: rt}} = GenServer.call(You.IAM.Server, {:exchange_code, code})
       assert is_binary(rt)
+    end
+
+    test "refuses a code with no app: it never mints a token with no app" do
+      user = AccountsFixtures.user_fixture()
+      {:ok, code} = You.Accounts.generate_auth_code(user, ["email"])
+
+      assert GenServer.call(You.IAM.Server, {:exchange_code, code}) == {:error, :no_app}
+      assert refresh_metas(user) == []
     end
   end
 
@@ -271,7 +279,7 @@ defmodule You.IAMServerTest do
         set: [is_admin: true]
       )
 
-      {:ok, code} = You.Accounts.generate_auth_code(admin, ["email", "roles"])
+      {:ok, code} = app_code(admin, ["email", "roles"], admin: admin)
 
       {:ok, %{refresh_token: rt1}} = GenServer.call(You.IAM.Server, {:exchange_code, code})
       {:ok, %{refresh_token: rt2, jwt: jwt2}} = GenServer.call(You.IAM.Server, {:refresh, rt1})
@@ -287,7 +295,7 @@ defmodule You.IAMServerTest do
       assert {:error, :invalid} = GenServer.call(You.IAM.Server, {:refresh, "nope"})
     end
 
-    test "JWT role reflects is_admin when the roles scope is requested" do
+    test "JWT role reflects the role in the app when the roles scope is requested" do
       admin = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
 
       You.Repo.update_all(from(u in You.Accounts.User, where: u.id == ^admin.id),
@@ -296,8 +304,8 @@ defmodule You.IAMServerTest do
 
       user = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
 
-      {:ok, admin_code} = You.Accounts.generate_auth_code(admin, ["email", "roles"])
-      {:ok, user_code} = You.Accounts.generate_auth_code(user, ["email", "roles"])
+      {:ok, admin_code} = app_code(admin, ["email", "roles"], admin: admin)
+      {:ok, user_code} = app_code(user, ["email", "roles"])
 
       {:ok, %{jwt: admin_jwt}} = GenServer.call(You.IAM.Server, {:exchange_code, admin_code})
       {:ok, %{jwt: user_jwt}} = GenServer.call(You.IAM.Server, {:exchange_code, user_code})
@@ -313,5 +321,20 @@ defmodule You.IAMServerTest do
     from(t in You.Accounts.UserToken, where: t.user_id == ^user.id and t.context == "refresh")
     |> You.Repo.all()
     |> Enum.map(&Jason.decode!(&1.meta))
+  end
+
+  # The in-process exchange takes only a code of an app. With `admin:`, that
+  # user gets the admin role in the app.
+  defp app_code(user, scopes \\ ["email"], opts \\ []) do
+    {:ok, app, _secret} =
+      You.Admin.create_app(%{
+        slug: "iam-#{System.unique_integer([:positive])}",
+        name: "IAM",
+        callback_url: "https://iam-#{System.unique_integer([:positive])}.example.com/cb"
+      })
+
+    if admin = opts[:admin], do: {:ok, _} = You.Roles.set_role(app, admin, "admin")
+
+    You.Accounts.generate_auth_code(user, scopes, nil, app.slug)
   end
 end

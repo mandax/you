@@ -8,7 +8,15 @@ defmodule You.SDKTest do
   describe "exchange_code/1" do
     test "returns JWT for valid auth code" do
       user = AccountsFixtures.user_fixture() |> AccountsFixtures.set_password()
-      {:ok, code} = You.Accounts.generate_auth_code(user)
+
+      {:ok, app, _secret} =
+        You.Admin.create_app(%{
+          slug: "sdk-app",
+          name: "SDK",
+          callback_url: "https://sdk.example.com/cb"
+        })
+
+      {:ok, code} = You.Accounts.generate_auth_code(user, ["email"], nil, app.slug)
 
       assert {:ok, info} = You.SDK.exchange_code(code)
       assert info.user_id == user.id

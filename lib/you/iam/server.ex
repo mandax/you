@@ -213,6 +213,17 @@ defmodule You.IAM.Server do
   def handle_call({:exchange_code, code, code_verifier}, _from, state) do
     result =
       case Accounts.consume_auth_code(code, code_verifier, client_authenticated: true) do
+        # A code with no app would mint a refresh token with no app, which
+        # no HTTP client can use. Each flow that mints a code names its app.
+        {:ok, _user, _scopes, nil} ->
+          :telemetry.execute(
+            [:you, :audit, :token, :exchange],
+            %{},
+            %{result: :failure, reason: :no_app}
+          )
+
+          {:error, :no_app}
+
         {:ok, user, scopes, app_slug} ->
           scopes = scopes || ["email"]
 
@@ -486,8 +497,6 @@ defmodule You.IAM.Server do
   # from the app type, never from the verifier: a native app has no secret
   # and records :public. For any other app the trusted in-process caller
   # acts as the confidential client.
-  defp exchange_client_auth(nil), do: nil
-
   defp exchange_client_auth(app_slug) do
     case You.Admin.get_app_by_slug(app_slug) do
       %App{application_type: :native} -> :public
