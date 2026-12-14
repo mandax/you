@@ -423,6 +423,7 @@ defmodule You.Admin do
     result =
       app
       |> App.changeset(attrs)
+      |> refuse_web_without_secret(app)
       |> validate_loopback_owner()
       |> Repo.update()
 
@@ -438,6 +439,63 @@ defmodule You.Admin do
     end
 
     result
+  end
+
+  # A web app is a confidential client and needs a secret. A native app has
+  # none, so it becomes web only through `convert_to_web_app/2`, which makes
+  # a secret and returns it one time.
+  defp refuse_web_without_secret(changeset, %App{application_type: :native}) do
+    if Ecto.Changeset.get_field(changeset, :application_type) == :web do
+      Ecto.Changeset.add_error(
+        changeset,
+        :application_type,
+        "a native app becomes web only with a new client secret"
+      )
+    else
+      changeset
+    end
+  end
+
+  defp refuse_web_without_secret(changeset, _app), do: changeset
+
+  @doc """
+  Changes a `native` app to a `web` app with `attrs`, in one update, and
+  gives it a client secret. Stores the hash of the secret and returns the
+  plaintext secret one time, the same as `rotate_app_secret/1`.
+
+  Returns `{:ok, app, secret}`, or `{:error, changeset}` when the app is not
+  native or `attrs` are not valid.
+  """
+  def convert_to_web_app(%App{application_type: :native} = app, attrs) do
+    attrs = attrs |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    secret = new_secret()
+
+    app
+    |> App.changeset(Map.put(attrs, "application_type", "web"))
+    |> put_secret_hash(secret)
+    |> validate_loopback_owner()
+    |> Repo.update()
+    |> case do
+      {:ok, app} ->
+        You.Mode.invalidate_app_cache()
+
+        :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
+          action: "convert_to_web_app",
+          app_slug: app.slug
+        })
+
+        {:ok, app, secret}
+
+      {:error, changeset} ->
+        {:error, changeset}
+    end
+  end
+
+  def convert_to_web_app(%App{} = app, _attrs) do
+    {:error,
+     app
+     |> Ecto.Changeset.change()
+     |> Ecto.Changeset.add_error(:application_type, "only a native app becomes web")}
   end
 
   @doc """

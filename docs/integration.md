@@ -112,7 +112,10 @@ refresh token belongs to the app that got it, and only that app can use it:
   section 1.6, or a public web app such as an SPA) sends its `client_id`.
   The app must still have the application type that it had at the
   exchange: after an admin changes a native app to `web`, its old refresh
-  tokens no longer refresh with a `client_id` alone.
+  tokens no longer refresh with a `client_id` alone. A native app becomes
+  `web` only with a new client secret: the console button "Change to web
+  app", or `PATCH /api/v1/apps/:id` with `application_type=web`, makes the
+  secret and returns it one time.
 - A request with no client, with another client, or with the `client_id` of a
   web app and no secret gets `invalid_grant`. The refresh token stays valid
   for its own app.

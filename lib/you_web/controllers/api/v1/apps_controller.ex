@@ -26,12 +26,26 @@ defmodule YouWeb.API.V1.AppsController do
 
   def update(conn, %{"id" => id} = params) do
     with app when not is_nil(app) <- fetch_app(id),
-         {:ok, app} <- Admin.update_app(app, params) do
-      json(conn, %{data: JSON.app_json(app)})
+         {:ok, app, secret} <- update_or_convert(app, params) do
+      data = JSON.app_json(app)
+      # A native app that becomes web gets a secret. The plaintext secret is
+      # returned exactly once, here, as at create.
+      data = if secret, do: Map.put(data, :client_secret, secret), else: data
+      json(conn, %{data: data})
     else
       nil -> not_found(conn)
       {:error, %Ecto.Changeset{} = changeset} -> unprocessable(conn, changeset)
     end
+  end
+
+  defp update_or_convert(
+         %{application_type: :native} = app,
+         %{"application_type" => "web"} = params
+       ),
+       do: Admin.convert_to_web_app(app, Map.drop(params, ["id"]))
+
+  defp update_or_convert(app, params) do
+    with {:ok, app} <- Admin.update_app(app, params), do: {:ok, app, nil}
   end
 
   def delete(conn, %{"id" => id}) do

@@ -552,7 +552,7 @@ defmodule YouWeb.OIDCControllerTest do
         |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: native.slug)
         |> json_response(200)
 
-      {:ok, _web} = Admin.update_app(native, %{application_type: "web"})
+      {:ok, _web, _secret} = Admin.convert_to_web_app(native, %{})
 
       conn =
         post(conn, ~p"/oauth/token",

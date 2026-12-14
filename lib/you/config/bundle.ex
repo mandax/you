@@ -231,10 +231,22 @@ defmodule You.Config.Bundle do
     Enum.count(apps, fn attrs ->
       case Repo.get_by(App, slug: attrs["slug"]) do
         nil -> match?({:ok, _, _}, You.Admin.create_app(attrs))
-        app -> match?({:ok, _}, You.Admin.update_app(app, attrs))
+        app -> apply_app_update(app, attrs)
       end
     end)
   end
+
+  # A native app that becomes web gets a new secret, the same as a web app
+  # that the bundle creates: the bundle carries no secret, so the admin
+  # rotates it after the import.
+  defp apply_app_update(
+         %App{application_type: :native} = app,
+         %{"application_type" => type} = attrs
+       )
+       when type in ["web", :web],
+       do: match?({:ok, _, _}, You.Admin.convert_to_web_app(app, attrs))
+
+  defp apply_app_update(app, attrs), do: match?({:ok, _}, You.Admin.update_app(app, attrs))
 
   defp apply_providers(providers) do
     Enum.count(providers, fn attrs ->

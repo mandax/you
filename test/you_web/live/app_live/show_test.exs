@@ -64,6 +64,24 @@ defmodule YouWeb.AppLive.ShowTest do
     assert to =~ "/users/log-in"
   end
 
+  test "a native app becomes web from the credentials tab and shows its new secret one time",
+       %{conn: conn} do
+    {:ok, app, nil} =
+      Admin.create_app(%{
+        slug: "show-cli",
+        name: "Show CLI",
+        callback_url: "http://127.0.0.1/show",
+        application_type: "native"
+      })
+
+    {:ok, lv, _html} = live(conn, ~p"/console/apps/#{app.slug}/credentials")
+
+    lv |> element("#convert-to-web") |> render_click()
+
+    assert Admin.get_app!(app.id).application_type == :web
+    assert lv |> element("#app-secret") |> render() =~ "Copy secret"
+  end
+
   describe "overview" do
     test "changes name and toggles first_party", %{conn: conn, app: app} do
       refute app.first_party

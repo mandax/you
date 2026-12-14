@@ -368,6 +368,26 @@ defmodule You.ConfigBundleTest do
       assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
     end
 
+    test "a native app that becomes web gets a new secret on import" do
+      {:ok, app, nil} =
+        Admin.create_app(%{
+          slug: "grow",
+          name: "Grow",
+          callback_url: "http://127.0.0.1/grow",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "grow", "application_type" => "web"}]
+      }
+
+      assert {:ok, _summary} = Bundle.import(payload)
+      web = Admin.get_app!(app.id)
+      assert web.application_type == :web
+      assert web.client_secret_hash
+    end
+
     test "a web app that becomes native is privileged: its secret goes" do
       {:ok, _app, _secret} =
         Admin.create_app(%{slug: "was-web", name: "Was web", callback_url: "http://127.0.0.1/cb"})
