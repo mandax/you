@@ -2,6 +2,7 @@ defmodule YouWeb.OIDCController do
   use YouWeb, :controller
 
   alias You.Accounts
+  alias You.Admin
   alias You.DeviceAuthorizations
   alias You.JWT
   alias You.OIDC
@@ -304,10 +305,17 @@ defmodule YouWeb.OIDCController do
     end
   end
 
-  defp public_revoking_client(client_id) do
-    with {:ok, app} <- OIDC.authenticate_public_client(client_id),
-         do: {:ok, app.slug, :public}
+  # A client with no secret: a native app, or a web app that revokes the
+  # tokens of its public (PKCE) exchanges. `OIDC.revoke/3` decides which
+  # tokens a public client can revoke.
+  defp public_revoking_client(client_id) when is_binary(client_id) do
+    case Admin.get_app_by_slug(client_id) do
+      %Admin.App{slug: slug} -> {:ok, slug, :public}
+      nil -> {:error, :invalid_client}
+    end
   end
+
+  defp public_revoking_client(_client_id), do: {:error, :invalid_client}
 
   defp exchange_auth_code(conn, code, verifier, client_id, authenticated?) do
     case Accounts.consume_auth_code(code, verifier, client_authenticated: authenticated?) do

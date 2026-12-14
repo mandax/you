@@ -949,13 +949,18 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:error, :revoked} = JWT.verify(access)
     end
 
-    test "a web app with an empty client_secret still fails", %{conn: conn, user: user} do
+    test "a web app with an empty client_secret keeps a confidential token", %{
+      conn: conn,
+      user: user
+    } do
       {app, _secret} = app_fixture()
-      token = Accounts.create_refresh_token(user, ["email"], app.slug)
+      token = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
 
-      conn = post(conn, ~p"/oauth/revoke", client_id: app.slug, client_secret: "", token: token)
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: "", token: token)
+      |> json_response(200)
 
-      assert %{"error" => "invalid_client"} = json_response(conn, 401)
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(token)
     end
 
     test "never revokes the tokens of another client", %{
@@ -987,12 +992,47 @@ defmodule YouWeb.OIDCControllerTest do
       assert {:ok, _user, _scopes, _new, nil} = Accounts.rotate_refresh_token(unbound)
     end
 
-    test "a web app still needs its secret", %{conn: conn} do
+    test "a public web client revokes its own tokens with client_id alone", %{
+      conn: conn,
+      user: user
+    } do
       {app, _secret} = app_fixture()
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
 
+      %{"access_token" => access, "refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+        |> json_response(200)
+
+      for token <- [refresh, access] do
+        conn
+        |> post(~p"/oauth/revoke", client_id: app.slug, token: token)
+        |> json_response(200)
+      end
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+      assert {:error, :revoked} = JWT.verify(access)
+    end
+
+    test "a web app with no secret never revokes a confidential refresh token", %{
+      conn: conn,
+      user: user
+    } do
+      {app, _secret} = app_fixture()
+      token = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, token: token)
+      |> json_response(200)
+
+      assert {:ok, _user, _scopes, _new, _app} = Accounts.rotate_refresh_token(token)
+    end
+
+    test "an unknown client gets invalid_client", %{conn: conn} do
       assert %{"error" => "invalid_client"} =
                conn
-               |> post(~p"/oauth/revoke", client_id: app.slug, token: "whatever")
+               |> post(~p"/oauth/revoke", client_id: "no-such-app", token: "whatever")
                |> json_response(401)
     end
   end

@@ -135,7 +135,10 @@ defmodule You.OIDC do
   @doc """
   RFC 7009 revocation of `token` for an authenticated client.
 
-    * You revokes a refresh token when its app is `client_id`.
+    * You revokes a refresh token when its app is `client_id`. For a
+      `:public` client (`client_id` only), the token must also come from a
+      public (PKCE) exchange: a public client never revokes a refresh token
+      that needs the secret.
     * You revokes a JWT when its `client_id` (RFC 9068) or `aud` claim
       names `client_id`.
     * A token that names no client (a refresh token with no app, or a JWT
@@ -147,8 +150,7 @@ defmodule You.OIDC do
   and foreign tokens change nothing. Always returns `:ok`.
   """
   def revoke(token, client_id, kind) when is_binary(token) and kind in [:confidential, :public] do
-    unbound = if kind == :confidential, do: [nil], else: []
-    Accounts.revoke_refresh_token(token, client_id, [client_id | unbound])
+    Accounts.revoke_refresh_token(token, client_id, kind)
 
     case JWT.verify(token) do
       {:ok, claims} -> if jwt_revocable?(claims, client_id, kind), do: JWT.revoke(token)
