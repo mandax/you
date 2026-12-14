@@ -29,11 +29,7 @@
 
   <p class="text-center text-sm text-muted-foreground mt-6">
     <.link
-      navigate={
-        if @callback_url,
-          do: ~p"/users/log-in?callback_url=#{URI.encode(@callback_url)}",
-          else: ~p"/users/log-in"
-      }
+      navigate={~p"/users/log-in?#{YouWeb.OAuthFlow.link_params(@conn)}"}
       class="font-medium text-foreground hover:underline"
     >
       Back to log in
