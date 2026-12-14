@@ -12,6 +12,7 @@ defmodule YouWeb.AppLive.Show do
   import YouWeb.Components.ConsoleChrome
 
   alias You.{Admin, Roles}
+  alias You.Admin.App
   alias YouWeb.RequestURL
 
   @tabs [
@@ -1145,10 +1146,20 @@ defmodule YouWeb.AppLive.Show do
     <.panel title="Client credentials" description="Used for the token endpoint and headless login.">
       <dl class="max-w-xl space-y-1.5 text-xs">
         <.kv k="client_id" v={@app.slug} />
-        <.kv k="client_secret" v={if @app.client_secret_hash, do: "set", else: "not set"} />
+        <.kv k="application_type" v={to_string(@app.application_type)} />
+        <.kv
+          k="client_secret"
+          v={
+            cond do
+              App.native?(@app) -> "none (public client: PKCE, device code)"
+              @app.client_secret_hash -> "set"
+              true -> "not set"
+            end
+          }
+        />
       </dl>
 
-      <div class="mt-4">
+      <div :if={!App.native?(@app)} class="mt-4">
         <.button
           variant="outline"
           size="sm"

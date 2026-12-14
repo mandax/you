@@ -171,7 +171,13 @@ curl -X POST -H "Authorization: Bearer $API_TOKEN" \
 
 This is the only time the secret is shown, so store it now. Required fields:
 `slug`, `name`, `callback_url`. Optional: `launch_url`, `first_party`,
-`jwt_expiry_hours`, `code_expiry_minutes`, `custom_claims`.
+`application_type`, `jwt_expiry_hours`, `code_expiry_minutes`,
+`custom_claims`.
+
+`application_type` is `web` (the default) or `native`. A native app (a CLI or
+a desktop app) is a public client: it gets no secret (`client_secret` is
+`null`), and its `callback_url` must be a loopback URL such as
+`http://127.0.0.1/cb`. See [Native apps](integration.md#16-native-apps-clis-and-desktop-apps).
 
 ### Update an app
 
@@ -208,8 +214,8 @@ curl -X PATCH -H "Authorization: Bearer $API_TOKEN" \
   https://you.example.com/api/v1/apps/1
 ```
 
-They can only add. The claims You issues — `sub`, `app`, `email`, `name`,
-`role`, and the registered JWT claims — are refused here and applied on top
+They can only add. The claims You issues — `sub`, `app`, `client_id`,
+`email`, `name`, `role`, and the registered JWT claims — are refused here and applied on top
 regardless, so an app can never rewrite the identity or the role a consumer
 authorizes on, or the expiry that makes its token expire.
 

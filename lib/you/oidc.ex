@@ -23,20 +23,25 @@ defmodule You.OIDC do
   not identify itself and the id_token is issued without `aud`. Pass
   `refresh_token` to reuse one just issued by refresh-token rotation instead
   of creating another. `app_slug` binds per-app role claims to the app the
-  auth code was issued for, falling back to `client_id`.
+  auth code was issued for, falling back to `client_id`. `client_auth` is
+  `:confidential` when the client proved its secret, else `:public`. A new
+  refresh token records it, so that a refresh asks for the same proof.
   """
   def issue_token_response(
         %User{} = user,
         scopes,
         client_id \\ nil,
         refresh_token \\ nil,
-        app_slug \\ nil
+        app_slug \\ nil,
+        client_auth \\ :confidential
       ) do
     app_slug = app_slug || client_id
     jwt_expiry = You.Admin.jwt_expiry_seconds(app_slug)
     {:ok, access_token} = JWT.sign(Claims.build_scoped_claims(user, scopes, app_slug), jwt_expiry)
     {:ok, id_token} = id_token(user, scopes, app_slug)
-    refresh_token = refresh_token || Accounts.create_refresh_token(user, scopes)
+
+    refresh_token =
+      refresh_token || Accounts.create_refresh_token(user, scopes, app_slug, client_auth)
 
     %{
       access_token: access_token,
@@ -113,6 +118,54 @@ defmodule You.OIDC do
   end
 
   def authenticate_client(_client_id, _client_secret), do: {:error, :invalid_client}
+
+  @doc """
+  Identifies a public client by `client_id` alone: only a `native` app has no
+  secret to present. Returns `{:ok, app}` or `{:error, :invalid_client}`.
+  """
+  def authenticate_public_client(client_id) when is_binary(client_id) do
+    case Repo.get_by(App, slug: client_id) do
+      %App{application_type: :native} = app -> {:ok, app}
+      _ -> {:error, :invalid_client}
+    end
+  end
+
+  def authenticate_public_client(_client_id), do: {:error, :invalid_client}
+
+  @doc """
+  RFC 7009 revocation of `token` for an authenticated client.
+
+    * You revokes a refresh token when its app is `client_id`.
+    * You revokes a JWT when its `client_id` (RFC 9068) or `aud` claim
+      names `client_id`.
+    * A token that names no client (a refresh token with no app, or a JWT
+      with neither claim, from before You bound tokens to their client)
+      goes away only for a `:confidential` client, as before: a public
+      client proves no secret, so it gets no unbound token.
+
+  One client never revokes a token that names another. Unknown, malformed
+  and foreign tokens change nothing. Always returns `:ok`.
+  """
+  def revoke(token, client_id, kind) when is_binary(token) and kind in [:confidential, :public] do
+    unbound = if kind == :confidential, do: [nil], else: []
+    Accounts.revoke_refresh_token(token, client_id, [client_id | unbound])
+
+    case JWT.verify(token) do
+      {:ok, claims} -> if jwt_revocable?(claims, client_id, kind), do: JWT.revoke(token)
+      {:error, _reason} -> nil
+    end
+
+    :ok
+  end
+
+  def revoke(_token, _client_id, _kind), do: :ok
+
+  defp jwt_revocable?(claims, client_id, kind) do
+    case claims["client_id"] || claims["aud"] do
+      nil -> kind == :confidential
+      bound -> bound == client_id
+    end
+  end
 
   defp maybe_put_aud(claims, nil), do: claims
   defp maybe_put_aud(claims, client_id), do: Map.put(claims, :aud, client_id)

@@ -31,7 +31,7 @@ defmodule You.Config.Bundle do
   @app_fields ~w(slug name callback_url launch_url hostname_label logo_url brand_color
                  brand_color_dark accent_color accent_color_dark theme_mode headline subtitle
                  tos_url privacy_url email_from_name enabled_providers enabled_methods
-                 allowed_roles default_role first_party jwt_expiry_hours
+                 allowed_roles default_role first_party application_type jwt_expiry_hours
                  code_expiry_minutes custom_claims)a
 
   @provider_fields ~w(slug display_name kind client_id issuer authorize_url token_url
@@ -317,21 +317,45 @@ defmodule You.Config.Bundle do
           slug: attrs["slug"],
           callback_url: attrs["callback_url"],
           first_party: first_party?,
+          deletes_secret: false,
           privileged?: first_party?
         }
 
       app ->
+        attrs = loopback_callback(attrs, app)
         changed? = fields_changed?(attrs, app, @app_fields)
         first_party? = truthy?(Map.get(attrs, "first_party", app.first_party))
+        deletes_secret? = deletes_secret?(attrs, app)
 
         %{
           action: if(changed?, do: :update, else: :unchanged),
           slug: attrs["slug"],
           callback_url: Map.get(attrs, "callback_url", app.callback_url),
           first_party: first_party?,
-          privileged?: first_party?
+          deletes_secret: deletes_secret?,
+          privileged?: first_party? or deletes_secret?
         }
     end
+  end
+
+  # A native app stores its callback in the loopback form
+  # (`App.loopback_form/1`). Thus the preview compares the bundle value in
+  # that form too: the same callback on another port is no change.
+  defp loopback_callback(%{"callback_url" => url} = attrs, app) when is_binary(url) do
+    type = to_string(Map.get(attrs, "application_type", app.application_type))
+
+    case {type, App.loopback_form(url)} do
+      {"native", {:ok, form}} -> Map.put(attrs, "callback_url", form)
+      _ -> attrs
+    end
+  end
+
+  defp loopback_callback(attrs, _app), do: attrs
+
+  # A web app that becomes native loses its client secret (`App.changeset/2`),
+  # which the import cannot undo.
+  defp deletes_secret?(attrs, app) do
+    app.client_secret_hash != nil and to_string(attrs["application_type"]) == "native"
   end
 
   defp provider_diff(attrs) do
@@ -394,6 +418,12 @@ defmodule You.Config.Bundle do
   end
 
   defp normalize(value) when is_list(value), do: Enum.sort(value)
+
+  # An `Ecto.Enum` field (`application_type`) is an atom on the struct and a
+  # string in the bundle.
+  defp normalize(value) when is_atom(value) and not is_boolean(value) and not is_nil(value),
+    do: Atom.to_string(value)
+
   defp normalize(value), do: value
 
   defp provider_secret_changed?(attrs, provider) do

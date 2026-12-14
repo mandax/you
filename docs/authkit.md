@@ -105,7 +105,8 @@ Content-Type: application/json
 
 {
   "code": "ya29.xxx",
-  "code_verifier": "the-raw-pkce-verifier"
+  "code_verifier": "the-raw-pkce-verifier",
+  "client_id": "your-app-slug"
 }
 ```
 
@@ -130,7 +131,8 @@ Error response (`400`):
 ```
 
 The token endpoint requires the client to authenticate. Public clients (SPA,
-mobile) do it with the PKCE `code_verifier` shown above; confidential clients do
+mobile) do it with the PKCE `code_verifier` and their `client_id` shown above;
+confidential clients do
 it with `client_id` + `client_secret`, as HTTP Basic or in the body. A request
 with neither is rejected with `401 {"error": "invalid_client"}`, and so is a code
 redeemed by an app other than the one it was issued to. The Erlang-distribution

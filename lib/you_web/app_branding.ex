@@ -65,20 +65,18 @@ defmodule YouWeb.AppBranding do
   def panel_app, do: You.Mode.app()
 
   @doc """
-  Path back to the login page that keeps the flow's app.
+  Path back to the login page that keeps the flow's app and the whole OAuth
+  flow (`YouWeb.OAuthFlow.link_params/1`): the callback, the PKCE challenge,
+  the state and the scopes.
 
   The login page clears the remembered slug when it is asked for without one,
   so redirecting to a bare `/users/log-in` after registering or requesting a
   reset would drop the user onto You's own page mid-flow.
   """
   def login_path(conn) do
-    params =
-      %{
-        "app" => Plug.Conn.get_session(conn, :branding_app_slug),
-        "callback_url" => Plug.Conn.get_session(conn, :callback_url)
-      }
-      |> Enum.reject(fn {_k, v} -> is_nil(v) or v == "" end)
-      |> Map.new()
+    app = Plug.Conn.get_session(conn, :branding_app_slug)
+    params = YouWeb.OAuthFlow.link_params(conn)
+    params = if app in [nil, ""], do: params, else: Map.put(params, "app", app)
 
     if params == %{}, do: "/users/log-in", else: "/users/log-in?" <> URI.encode_query(params)
   end

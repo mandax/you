@@ -9,6 +9,102 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## Unreleased
+
+### Requires your attention
+
+- **A public code exchange must send `client_id`.** An SPA or a mobile app
+  that exchanges its code with the PKCE `code_verifier` and no secret must
+  now also send its `client_id` (RFC 6749 section 4.1.3). A request with a
+  verifier and no `client_id` gets `400 invalid_request`, and the code
+  stays unused. Add `client_id` to the exchange request before you upgrade.
+
+### Added
+
+- **Native apps (RFC 8252).** An app can have the application type `native`:
+  a CLI or a desktop app. It is a public client with no client secret, PKCE
+  is required, and its loopback callback (`http://127.0.0.1/<path>`) matches
+  on any port. Choose the type in the console, the management API
+  (`application_type`) or a config bundle. Existing apps are `web` and do
+  not change. See `docs/integration.md`, section 1.6.
+- **Device authorization grant (RFC 8628)** for native apps:
+  `POST /oauth/device_authorization`, the `/device` verification page, and
+  the `urn:ietf:params:oauth:grant-type:device_code` grant on
+  `/oauth/token`. The discovery document names the endpoint and the grant.
+  Two new rate-limit keys, `device_authorization` and `device_verification`,
+  allow 10 requests a minute for each IP.
+
+- **Revocation for native apps (RFC 7009).** `/oauth/revoke` accepts a
+  native app by `client_id` alone, and it now also revokes refresh tokens.
+  The discovery document lists `revocation_endpoint_auth_methods_supported`.
+
+### Changed
+
+- **A native app always shows the consent page.** A signed-in user no longer
+  skips consent for a `first_party` app when the app is `native`: any local
+  program can start a flow on its own loopback port (RFC 8252 section 8.6).
+- A refresh token with no app (from before this release) gets the claims of
+  an app (`aud`, `client_id`, roles) only when the client proves its secret.
+  With a `client_id` alone, the new tokens name no app.
+- `POST /oauth/device_authorization` reads the client from HTTP Basic too,
+  the same as the token endpoint.
+- A public refresh token records the application type of its app. After an
+  admin changes a native app to `web`, its old tokens no longer refresh with
+  a `client_id` alone.
+- One loopback address belongs to one app: a web app with a loopback
+  callback (for example `http://127.0.0.1:8080/cb`) and a native app with
+  the same loopback form (`http://127.0.0.1/cb`) cannot both exist.
+
+- Each JWT that You issues for an app now carries the RFC 9068 `client_id`
+  claim with the app slug. `client_id` is now a reserved claim name: an app
+  can no longer declare a custom claim with that name, and You drops one that
+  an app declared before.
+- `/oauth/revoke` revokes a token only when it was issued to the client that
+  asks: the refresh token's app, or the JWT's `client_id` or `aud` claim. A
+  confidential client can still revoke a token that names no client (a JWT
+  with neither claim, or a refresh token with no app, from before this
+  release). The answer stays 200 in all cases.
+- **The refresh grant needs the client of a bound refresh token.** A refresh
+  token with an app now goes only to that app. The token records how the
+  client authenticated at the code exchange (OAuth 2.1): after an exchange
+  with the client secret, a refresh needs the secret; after a public
+  exchange (PKCE with no secret, or a native app), the `client_id` is
+  enough. Before, a request with no
+  client, or with the `client_id` of a web app and no secret, got new
+  tokens. A refused request leaves the refresh token valid for its own app.
+  A refresh token with no app works as before. Check that each app sends
+  its credentials on the refresh request.
+- An empty `client_secret` (in the body, or HTTP Basic with an empty
+  password) now counts as absent on `/oauth/token` and `/oauth/revoke`
+  (RFC 6749 section 2.3.1). A native app then takes the public path. A web
+  app still gets `invalid_client`. `/oauth/revoke` now also accepts HTTP
+  Basic credentials.
+- The device-code grant reads the client from HTTP Basic or the body, the
+  same as the other grants. An unknown client, a web app, or a request with
+  a secret gets `invalid_client` (401) before the poll.
+- A request to the sign-up or reset page with a new `callback_url` starts a
+  clean flow: the `code_challenge` and the `state` of an earlier flow in the
+  session no longer stay.
+- An authorization request for a native app with no PKCE challenge now ends
+  at the start, on each entry point (login, magic link, registration,
+  password reset, social login), with `invalid_request` to the callback.
+
+### Fixed
+
+- The token endpoint bound the first refresh token of a code exchange to no
+  app. A refreshed token then lost the per-app role, and another client
+  could redeem it.
+- A callback URL with a query got a second `?` in the code and error
+  redirects. You now adds `code`, `state` and `error` to the query of the
+  callback, and keeps each pair of that query as it is (no decode, no
+  re-encode), so a bad percent-encoding in a callback causes no error.
+- The sign-up and password-reset emails, the Sign up and Forgot password
+  links, and the links back to the login page now carry the
+  `code_challenge` and the `state` of the app flow, the same as the magic
+  link. A request that repeats the `callback_url` of the session continues
+  that flow. Before, a link
+  that the user opened in another browser lost them.
+
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
 ### Requires your attention

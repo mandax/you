@@ -59,7 +59,8 @@ Content-Type: application/json
 
 {
   "code": "ya29.xxx",
-  "code_verifier": "<the-raw-pkce-verifier>"
+  "code_verifier": "<the-raw-pkce-verifier>",
+  "client_id": "<your-app-slug>"
 }
 ```
 
@@ -82,9 +83,10 @@ Every code exchange must prove the caller is the client the code was issued
 to. There are two accepted proofs, and a request carrying neither is rejected
 with `401 {"error": "invalid_client"}`:
 
-- **Public clients** (SPA, mobile) send the PKCE `code_verifier`, as above. The
-  code must have been minted from an authorize request carrying a
-  `code_challenge`.
+- **Public clients** (SPA, mobile) send the PKCE `code_verifier` and their
+  `client_id`, as above (RFC 6749 section 4.1.3). The code must have been
+  minted from an authorize request carrying a `code_challenge`. A request
+  with a verifier and no `client_id` gets `400 {"error": "invalid_request"}`.
 - **Confidential clients** (server-side apps) send `client_id` +
   `client_secret`, either as HTTP Basic (RFC 6749 §2.3.1) or in the body:
 
@@ -101,9 +103,22 @@ secret. A code minted for one app cannot be redeemed by another: a mismatched
 `client_id` fails with `invalid_grant`.
 
 The **refresh_token grant** is also supported: POST the `refresh_token` to
-`/oauth/token` to obtain a new access token without involving the user. Client
-credentials are optional there, but when sent they must be valid and must match
-the app the refresh token was issued for.
+`/oauth/token` to get a new access token with no action from the user. A
+refresh token belongs to the app that got it, and only that app can use it:
+
+- A client that exchanged its code with its client secret sends the secret
+  again (HTTP Basic or the body).
+- A client that exchanged its code with PKCE and no secret (a native app,
+  section 1.6, or a public web app such as an SPA) sends its `client_id`.
+  The app must still have the application type that it had at the
+  exchange: after an admin changes a native app to `web`, its old refresh
+  tokens no longer refresh with a `client_id` alone.
+- A request with no client, with another client, or with the `client_id` of a
+  web app and no secret gets `invalid_grant`. The refresh token stays valid
+  for its own app.
+
+A refresh token from before this release names no app. Any caller can use it,
+as before.
 
 ### 1.4 Verifying the JWT locally, with no call to You
 
@@ -198,13 +213,120 @@ that check:
 - `POST /oauth/introspect`: RFC 7662 token introspection. Client-authenticated
   (`client_id` + `client_secret`); returns whether the token is active and its
   claims. Use sparingly, since it costs a round trip to You per call.
-- `POST /oauth/revoke`: RFC 7009 token revocation. Call this when a user
-  signs out of your app and you want the token dead immediately.
+- `POST /oauth/revoke`: RFC 7009 token revocation of a refresh token or a
+  JWT. Call this when a user signs out of your app and you want the token
+  dead immediately. A client revokes only its own tokens: You checks the
+  refresh token's app, or the JWT's `client_id` (RFC 9068) or `aud` claim.
+  The answer is always 200, also for a token of another client. A native app
+  sends `client_id` with no secret (section 1.6).
 - `GET /oauth/userinfo`: returns the user's profile claims for a valid
   access token.
 
 For most requests, local verification plus short token lifetimes
 (`expires_in`) is enough; introspect only for high-value operations.
+
+### 1.6 Native apps: CLIs and desktop apps
+
+A CLI or a desktop app runs on the user's device and cannot keep a secret.
+Register it with the application type **Native app**. You then treats it as a
+public client (RFC 8252):
+
+- It has no client secret. PKCE (`S256`) is required: You sends no code to a
+  native app that started the flow without a `code_challenge`.
+- Its callback is a loopback URL, for example
+  `http://127.0.0.1/oauth/callback`. You stores it without the port.
+- It can use the device authorization grant (RFC 8628) on a machine with no
+  browser.
+
+Pick a path that no other native app on the instance uses: the port does not
+count, so two native apps cannot share one loopback path.
+
+#### Login with a browser on the same machine (loopback)
+
+1. Open a listener on a free port of `127.0.0.1` (or `[::1]`).
+2. Open the browser on `/users/log-in`, with your loopback URL and that port
+   as `callback_url`, a PKCE challenge and a `state`:
+
+   ```
+   GET /users/log-in
+     ?callback_url=http://127.0.0.1:53682/oauth/callback
+     &scope=email roles
+     &state=<random>
+     &code_challenge=<base64url(sha256(code_verifier))>
+     &code_challenge_method=S256
+   ```
+
+3. You redirects the browser to
+   `http://127.0.0.1:53682/oauth/callback?code=…&state=…`. Check the `state`.
+4. Exchange the code with the verifier and your `client_id`, without a secret:
+
+   ```sh
+   curl -X POST https://you.example.com/oauth/token \
+     -d grant_type=authorization_code -d code=<code> \
+     -d code_verifier=<verifier> -d client_id=example-cli
+   ```
+
+You accepts the loopback callback on any port, on `127.0.0.1` or `[::1]`. The
+scheme, the path and the query must match the registered URL. You does not
+accept `localhost`, because a resolver can send it off the machine
+(RFC 8252, section 8.3).
+
+#### Login on a machine with no browser (device grant)
+
+1. Ask for a device code:
+
+   ```sh
+   curl -X POST https://you.example.com/oauth/device_authorization \
+     -d client_id=example-cli -d "scope=email roles"
+   ```
+
+   ```json
+   {
+     "device_code": "…",
+     "user_code": "BCDF-GHJK",
+     "verification_uri": "https://you.example.com/device",
+     "verification_uri_complete": "https://you.example.com/device?user_code=BCDF-GHJK",
+     "expires_in": 600,
+     "interval": 10
+   }
+   ```
+
+2. Show the `user_code` and the `verification_uri` to the user. The user
+   opens the URL on any device, signs in, checks the app name, and approves.
+3. Poll the token endpoint each `interval` seconds:
+
+   ```sh
+   curl -X POST https://you.example.com/oauth/token \
+     -d grant_type=urn:ietf:params:oauth:grant-type:device_code \
+     -d device_code=<device_code> -d client_id=example-cli
+   ```
+
+| Answer | What to do |
+| -- | -- |
+| `authorization_pending` (400) | Poll again after `interval` seconds. |
+| `slow_down` (400) | Add 5 seconds to the interval, then poll again. |
+| `access_denied` (400) | Stop. The user denied the request. |
+| `expired_token` (400) | Stop. Start a new request. |
+| Token set (200) | Done. The device code no longer works. |
+
+The interval starts at 10 seconds, not the 5 seconds of the RFC default: the
+token endpoint has a per-IP rate limit of 10 requests a minute for all grants.
+
+Refresh the tokens with the `refresh_token` grant and your `client_id`, also
+without a secret.
+
+#### Logout
+
+Revoke the refresh token (and, if you want, the access token) with your
+`client_id` and no secret:
+
+```sh
+curl -X POST https://you.example.com/oauth/revoke \
+  -d client_id=example-cli -d token=<refresh_token>
+```
+
+You revokes a token only when it was issued to your `client_id`. The answer
+is always 200 (RFC 7009), so delete the local copy of the tokens too.
 
 ---
 
@@ -254,6 +376,12 @@ The rules are non-negotiable:
 - **Keep the cookie secret**; treat it like a root credential shared by
   every consumer.
 
+`{:refresh, refresh_token}` does no client check, unlike the refresh grant
+of `/oauth/token` (section 1.3). The message names no client, and a
+connected node can already run any code in You, so a client check adds no
+protection there. The message keeps its contract so that existing
+`You.SDK` callers continue to work.
+
 Operational details (ports, cookie rotation, firewalling) are in
 [ops/erlang-distribution.md](ops/erlang-distribution.md).
 
@@ -271,4 +399,5 @@ JWT (see `You.IAM.Claims`). Defaults to `email`.
 | `roles` | `email`, `role`: the user's role in the app the token was issued for (per-app assignment, `"user"` when unassigned). First-party tokens without an app fall back to the account's admin flag |
 
 Every token also carries `sub` (user id), `app` (`"you"`), `jti`, `iat`, and
-`exp` regardless of scope.
+`exp` regardless of scope. A token issued for an app also carries
+`client_id`: the app slug (RFC 9068).

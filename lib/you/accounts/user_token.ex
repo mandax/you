@@ -225,13 +225,15 @@ defmodule You.Accounts.UserToken do
   Builds a refresh token (hashed at rest) carrying the granted scopes, so a new
   JWT can be minted for the same scopes without re-running the login flow.
   """
-  def build_refresh_token(user, scopes, app_slug \\ nil) do
+  def build_refresh_token(user, scopes, app_slug \\ nil, client_auth \\ nil, app_type \\ nil) do
     {token, user_token} = build_hashed_token(user, "refresh", user.email)
 
     meta =
       %{}
       |> maybe_put("scopes", scopes)
       |> maybe_put("app", app_slug)
+      |> maybe_put("client_auth", client_auth && Atom.to_string(client_auth))
+      |> maybe_put("app_type", app_type)
       |> case do
         empty when empty == %{} -> nil
         map -> Jason.encode!(map)

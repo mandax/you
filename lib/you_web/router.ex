@@ -73,6 +73,17 @@ defmodule YouWeb.Router do
     plug YouWeb.Plugs.RateLimit, key: :oauth_token
   end
 
+  # A device authorization request writes a row, and the verification page
+  # checks a user code: both get a bucket of their own, apart from the token
+  # endpoint that the device polls.
+  pipeline :rate_limit_device_authorization do
+    plug YouWeb.Plugs.RateLimit, key: :device_authorization
+  end
+
+  pipeline :rate_limit_device_verification do
+    plug YouWeb.Plugs.RateLimit, key: :device_verification
+  end
+
   pipeline :rate_limit_social_login do
     plug YouWeb.Plugs.RateLimit, key: :social_login
   end
@@ -203,6 +214,11 @@ defmodule YouWeb.Router do
       post "/oauth/token", OIDCController, :create_token
     end
 
+    scope "/" do
+      pipe_through :rate_limit_device_authorization
+      post "/oauth/device_authorization", OIDCController, :device_authorization
+    end
+
     post "/oauth/introspect", OIDCController, :introspect
     post "/oauth/revoke", OIDCController, :revoke
   end
@@ -319,6 +335,21 @@ defmodule YouWeb.Router do
     post "/users/settings/totp/recovery-codes", UserSettingsController, :regenerate_recovery_codes
     post "/users/settings/email-2fa", UserSettingsController, :email_2fa_enable
     delete "/users/settings/email-2fa", UserSettingsController, :email_2fa_disable
+  end
+
+  # RFC 8628 verification page: You's own surface, so canonical only, the
+  # same as `/users/settings`. A signed-in user approves the request of a
+  # device. Each POST checks a user code, so both share one rate limit.
+  scope "/", YouWeb do
+    pipe_through [:browser, :canonical_host_redirect, :require_authenticated_user]
+
+    get "/device", DeviceController, :new
+
+    scope "/" do
+      pipe_through :rate_limit_device_verification
+      post "/device", DeviceController, :confirm
+      post "/device/decision", DeviceController, :decide
+    end
   end
 
   scope "/", YouWeb do

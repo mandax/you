@@ -44,6 +44,7 @@ defmodule YouWeb.OIDCControllerTest do
     conn
     |> post(~p"/oauth/token", params)
     |> json_response(200)
+    |> Map.merge(%{"app" => app, "secret" => secret})
   end
 
   describe "GET /.well-known/openid-configuration" do
@@ -57,6 +58,7 @@ defmodule YouWeb.OIDCControllerTest do
                "userinfo_endpoint" => userinfo_endpoint,
                "introspection_endpoint" => introspection_endpoint,
                "revocation_endpoint" => revocation_endpoint,
+               "device_authorization_endpoint" => device_endpoint,
                "jwks_uri" => jwks_uri,
                "response_types_supported" => ["code"],
                "grant_types_supported" => grant_types,
@@ -75,7 +77,14 @@ defmodule YouWeb.OIDCControllerTest do
       assert introspection_endpoint == "#{issuer}/oauth/introspect"
       assert revocation_endpoint == "#{issuer}/oauth/revoke"
       assert jwks_uri == "#{issuer}/.well-known/jwks.json"
-      assert Enum.sort(grant_types) == ["authorization_code", "refresh_token"]
+      assert device_endpoint == "#{issuer}/oauth/device_authorization"
+
+      assert Enum.sort(grant_types) == [
+               "authorization_code",
+               "refresh_token",
+               "urn:ietf:params:oauth:grant-type:device_code"
+             ]
+
       assert "client_secret_basic" in auth_methods
       assert "client_secret_post" in auth_methods
       assert "none" in auth_methods
@@ -327,11 +336,32 @@ defmodule YouWeb.OIDCControllerTest do
       {verifier, challenge} = pkce_pair()
 
       {:ok, bad} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
-      resp = post(conn, ~p"/oauth/token", code: bad, code_verifier: "nope")
+      resp = post(conn, ~p"/oauth/token", code: bad, code_verifier: "nope", client_id: app.slug)
       assert %{"error" => "invalid_grant"} = json_response(resp, 400)
 
       {:ok, good} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
-      resp = post(conn, ~p"/oauth/token", code: good, code_verifier: verifier)
+
+      resp =
+        post(conn, ~p"/oauth/token", code: good, code_verifier: verifier, client_id: app.slug)
+
+      assert %{"access_token" => _} = json_response(resp, 200)
+    end
+
+    test "public client: an exchange with no client_id is invalid_request (RFC 6749 section 4.1.3)",
+         %{conn: conn, user: user, app: app} do
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      resp = post(conn, ~p"/oauth/token", code: code, code_verifier: verifier)
+
+      assert %{"error" => "invalid_request", "error_description" => description} =
+               json_response(resp, 400)
+
+      assert description =~ "client_id"
+
+      resp =
+        post(conn, ~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+
       assert %{"access_token" => _} = json_response(resp, 200)
     end
 
@@ -361,7 +391,9 @@ defmodule YouWeb.OIDCControllerTest do
       conn =
         post(conn, ~p"/oauth/token",
           grant_type: "refresh_token",
-          refresh_token: first["refresh_token"]
+          refresh_token: first["refresh_token"],
+          client_id: first["app"].slug,
+          client_secret: first["secret"]
         )
 
       assert %{
@@ -380,7 +412,12 @@ defmodule YouWeb.OIDCControllerTest do
     test "old refresh token cannot be reused after rotation", %{conn: conn, user: user} do
       first = exchange_code(conn, user, ["email"])
 
-      params = %{grant_type: "refresh_token", refresh_token: first["refresh_token"]}
+      params = %{
+        grant_type: "refresh_token",
+        refresh_token: first["refresh_token"],
+        client_id: first["app"].slug,
+        client_secret: first["secret"]
+      }
 
       assert json_response(post(conn, ~p"/oauth/token", params), 200)
 
@@ -417,6 +454,173 @@ defmodule YouWeb.OIDCControllerTest do
         )
 
       assert %{"error" => "invalid_client"} = json_response(conn, 401)
+    end
+
+    test "a refresh token from the code exchange stays bound to its app", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+      {other, other_secret} = app_fixture()
+
+      conn =
+        post(conn, ~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: first["refresh_token"],
+          client_id: other.slug,
+          client_secret: other_secret
+        )
+
+      assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
+    test "a refresh token bound to an app needs the client to identify itself", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+      params = %{grant_type: "refresh_token", refresh_token: first["refresh_token"]}
+
+      assert %{"error" => "invalid_grant"} =
+               json_response(post(conn, ~p"/oauth/token", params), 400)
+    end
+
+    test "a web app proves its secret, the client_id alone is not enough", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+
+      conn =
+        post(conn, ~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: first["refresh_token"],
+          client_id: first["app"].slug
+        )
+
+      assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
+    test "a refused refresh request leaves the token valid for its own client", %{
+      conn: conn,
+      user: user
+    } do
+      first = exchange_code(conn, user, ["email"])
+      {other, other_secret} = app_fixture()
+      refresh = %{grant_type: "refresh_token", refresh_token: first["refresh_token"]}
+
+      for client <- [
+            %{},
+            %{client_id: first["app"].slug},
+            %{client_id: other.slug, client_secret: other_secret}
+          ] do
+        assert %{"error" => "invalid_grant"} =
+                 json_response(post(conn, ~p"/oauth/token", Map.merge(refresh, client)), 400)
+      end
+
+      own = %{client_id: first["app"].slug, client_secret: first["secret"]}
+
+      assert %{"refresh_token" => _} =
+               json_response(post(conn, ~p"/oauth/token", Map.merge(refresh, own)), 200)
+    end
+
+    test "a public refresh stops when the app changes its application type", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, native, nil} =
+        Admin.create_app(%{
+          slug: "type-cli",
+          name: "Type CLI",
+          callback_url: "http://127.0.0.1/type",
+          application_type: "native"
+        })
+
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, native.slug)
+
+      %{"refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: native.slug)
+        |> json_response(200)
+
+      {:ok, _web} = Admin.update_app(native, %{application_type: "web"})
+
+      conn =
+        post(conn, ~p"/oauth/token",
+          grant_type: "refresh_token",
+          refresh_token: refresh,
+          client_id: native.slug
+        )
+
+      assert %{"error" => "invalid_grant"} = json_response(conn, 400)
+    end
+
+    test "a token from a public PKCE exchange refreshes with the client_id alone", %{
+      conn: conn,
+      user: user
+    } do
+      {app, _secret} = app_fixture()
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      %{"refresh_token" => refresh} =
+        conn
+        |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+        |> json_response(200)
+
+      refresh_params = %{grant_type: "refresh_token", refresh_token: refresh}
+
+      assert %{"error" => "invalid_grant"} =
+               json_response(post(conn, ~p"/oauth/token", refresh_params), 400)
+
+      assert %{"refresh_token" => next} =
+               conn
+               |> post(~p"/oauth/token", Map.put(refresh_params, :client_id, app.slug))
+               |> json_response(200)
+
+      assert %{"refresh_token" => _} =
+               conn
+               |> post(~p"/oauth/token", %{
+                 grant_type: "refresh_token",
+                 refresh_token: next,
+                 client_id: app.slug
+               })
+               |> json_response(200)
+    end
+
+    test "a refresh token with no app gets app claims only for an authenticated client", %{
+      conn: conn,
+      user: user
+    } do
+      {app, secret} = app_fixture()
+
+      claims = fn params ->
+        unbound = Accounts.create_refresh_token(user, ["email"])
+
+        %{"access_token" => access, "id_token" => id_token} =
+          conn
+          |> post(
+            ~p"/oauth/token",
+            Map.merge(%{grant_type: "refresh_token", refresh_token: unbound}, params)
+          )
+          |> json_response(200)
+
+        {:ok, access_claims} = JWT.verify(access)
+        {:ok, id_claims} = JWT.verify(id_token)
+        {access_claims["client_id"], id_claims["aud"]}
+      end
+
+      assert claims.(%{client_id: app.slug}) == {nil, nil}
+      assert claims.(%{client_id: app.slug, client_secret: secret}) == {app.slug, app.slug}
+    end
+
+    test "a refresh token with no app still works without a client", %{conn: conn, user: user} do
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      conn = post(conn, ~p"/oauth/token", grant_type: "refresh_token", refresh_token: unbound)
+
+      assert %{"refresh_token" => _} = json_response(conn, 200)
     end
 
     test "a refresh token bound to app A is refused to app B", %{conn: conn, user: user} do
@@ -573,7 +777,12 @@ defmodule YouWeb.OIDCControllerTest do
       app: app,
       secret: secret
     } do
-      %{"access_token" => access_token} = exchange_code(conn, user, ["email"])
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, app.slug)
+
+      %{"access_token" => access_token} =
+        conn
+        |> post(~p"/oauth/token", code: code, client_id: app.slug, client_secret: secret)
+        |> json_response(200)
 
       conn =
         post(conn, ~p"/oauth/revoke",
@@ -614,6 +823,51 @@ defmodule YouWeb.OIDCControllerTest do
       assert json_response(conn, 200)
     end
 
+    test "a confidential client revokes its own refresh token", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      refresh_token = Accounts.create_refresh_token(user, ["email"], app.slug)
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: secret, token: refresh_token)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(refresh_token) == {:error, :invalid}
+    end
+
+    test "a confidential client revokes a refresh token with no app", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: secret, token: unbound)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(unbound) == {:error, :invalid}
+    end
+
+    test "a client cannot revoke a JWT bound to another client", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      %{"access_token" => other_token} = exchange_code(conn, user, ["email"])
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: app.slug, client_secret: secret, token: other_token)
+      |> json_response(200)
+
+      assert {:ok, _claims} = JWT.verify(other_token)
+    end
+
     test "returns 401 for invalid client credentials", %{conn: conn, app: app} do
       conn =
         post(conn, ~p"/oauth/revoke",
@@ -623,6 +877,123 @@ defmodule YouWeb.OIDCControllerTest do
         )
 
       assert %{"error" => "invalid_client"} = json_response(conn, 401)
+    end
+  end
+
+  describe "POST /oauth/revoke (public client)" do
+    setup do
+      user = AccountsFixtures.user_fixture()
+
+      {:ok, native, nil} =
+        Admin.create_app(%{
+          slug: "example-cli",
+          name: "Example CLI",
+          callback_url: "http://127.0.0.1/oauth/callback",
+          application_type: "native"
+        })
+
+      {:ok, other, nil} =
+        Admin.create_app(%{
+          slug: "other-cli",
+          name: "Other CLI",
+          callback_url: "http://127.0.0.1/other/callback",
+          application_type: "native"
+        })
+
+      %{user: user, native: native, other: other}
+    end
+
+    defp native_tokens(user, app) do
+      {verifier, challenge} = pkce_pair()
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], challenge, app.slug)
+
+      build_conn()
+      |> post(~p"/oauth/token", code: code, code_verifier: verifier, client_id: app.slug)
+      |> json_response(200)
+    end
+
+    test "revokes its own refresh token and access token with client_id alone", %{
+      conn: conn,
+      user: user,
+      native: native
+    } do
+      %{"access_token" => access, "refresh_token" => refresh} = native_tokens(user, native)
+
+      for token <- [refresh, access] do
+        assert conn
+               |> post(~p"/oauth/revoke", client_id: native.slug, token: token)
+               |> json_response(200) == %{}
+      end
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+      assert {:error, :revoked} = JWT.verify(access)
+    end
+
+    test "an empty client_secret counts as absent (RFC 6749 section 2.3.1)", %{
+      conn: conn,
+      user: user,
+      native: native
+    } do
+      %{"access_token" => access, "refresh_token" => refresh} = native_tokens(user, native)
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: native.slug, client_secret: "", token: refresh)
+      |> json_response(200)
+
+      conn
+      |> put_req_header("authorization", Plug.BasicAuth.encode_basic_auth(native.slug, ""))
+      |> post(~p"/oauth/revoke", token: access)
+      |> json_response(200)
+
+      assert Accounts.rotate_refresh_token(refresh) == {:error, :invalid}
+      assert {:error, :revoked} = JWT.verify(access)
+    end
+
+    test "a web app with an empty client_secret still fails", %{conn: conn, user: user} do
+      {app, _secret} = app_fixture()
+      token = Accounts.create_refresh_token(user, ["email"], app.slug)
+
+      conn = post(conn, ~p"/oauth/revoke", client_id: app.slug, client_secret: "", token: token)
+
+      assert %{"error" => "invalid_client"} = json_response(conn, 401)
+    end
+
+    test "never revokes the tokens of another client", %{
+      conn: conn,
+      user: user,
+      native: native,
+      other: other
+    } do
+      %{"access_token" => access, "refresh_token" => refresh} = native_tokens(user, other)
+
+      for token <- [refresh, access] do
+        assert conn
+               |> post(~p"/oauth/revoke", client_id: native.slug, token: token)
+               |> json_response(200) == %{}
+      end
+
+      assert {:ok, _claims} = JWT.verify(access)
+
+      assert {:ok, _user, _scopes, _new, "other-cli"} = Accounts.rotate_refresh_token(refresh)
+    end
+
+    test "never revokes a refresh token with no app", %{conn: conn, user: user, native: native} do
+      unbound = Accounts.create_refresh_token(user, ["email"])
+
+      conn
+      |> post(~p"/oauth/revoke", client_id: native.slug, token: unbound)
+      |> json_response(200)
+
+      assert {:ok, _user, _scopes, _new, nil} = Accounts.rotate_refresh_token(unbound)
+    end
+
+    test "a web app still needs its secret", %{conn: conn} do
+      {app, _secret} = app_fixture()
+
+      assert %{"error" => "invalid_client"} =
+               conn
+               |> post(~p"/oauth/revoke", client_id: app.slug, token: "whatever")
+               |> json_response(401)
     end
   end
 end

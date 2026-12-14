@@ -20,17 +20,23 @@
         :for={app <- @apps}
         class="group relative rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/50 hover:bg-muted/40"
       >
-        <a href={launch_target(app)} class="flex items-center gap-3">
+        <a
+          href={launch_target(app)}
+          class={["flex items-center gap-3", !launch_target(app) && "cursor-default"]}
+        >
           <span class="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-sm font-semibold text-primary">
             {initial(app.name)}
           </span>
           <span class="min-w-0 flex-1">
             <span class="block truncate text-sm font-medium">{app.name}</span>
             <span class="block truncate text-xs text-muted-foreground">
-              {URI.parse(launch_target(app)).host}
+              {launch_host(app)}
             </span>
           </span>
-          <span class="lucide-arrow-up-right size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary" />
+          <span
+            :if={launch_target(app)}
+            class="lucide-arrow-up-right size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+          />
         </a>
         <.link
           href={~p"/users/dashboard/apps/#{app.id}"}

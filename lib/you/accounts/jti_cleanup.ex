@@ -1,8 +1,9 @@
 defmodule You.Accounts.JtiCleanup do
   @moduledoc """
   Periodic cleanup of rows nothing is coming back for: expired JTI revocation
-  entries, guest accounts that were never upgraded, and federated login flows
-  nobody returned from the IdP to complete.
+  entries, guest accounts that were never upgraded, federated login flows
+  nobody returned from the IdP to complete, and expired device authorization
+  requests.
 
   Runs every hour. Configured in the supervision tree.
   """
@@ -31,6 +32,7 @@ defmodule You.Accounts.JtiCleanup do
     You.Accounts.cleanup_revoked_jtis()
     You.Guests.delete_stale(@guest_retention_days)
     You.IdentityProviders.cleanup_expired_login_flows()
+    You.DeviceAuthorizations.cleanup_expired()
     schedule_cleanup()
     {:noreply, state}
   end

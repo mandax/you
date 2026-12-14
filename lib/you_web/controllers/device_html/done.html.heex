@@ -1,0 +1,16 @@
+<Layouts.auth flash={@flash} current_scope={@current_scope}>
+  <div id="device_done" class="text-center">
+    <Layouts.auth_mark />
+    <%= if @approved do %>
+      <h1 class="text-xl font-medium tracking-tight">Device connected</h1>
+      <p class="text-sm text-muted-foreground mt-2">
+        {@app_name} is now signed in. You can close this page and go back to your device.
+      </p>
+    <% else %>
+      <h1 class="text-xl font-medium tracking-tight">Request denied</h1>
+      <p class="text-sm text-muted-foreground mt-2">
+        {@app_name} did not get access. You can close this page.
+      </p>
+    <% end %>
+  </div>
+</Layouts.auth>

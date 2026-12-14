@@ -1671,8 +1671,18 @@ defmodule YouWeb.ConsoleLive do
               &mdash;
             </span>
           </td>
-          <td class="px-3 py-2">
-            <.status_badge status={if app.client_secret_hash, do: "running", else: "idle"} />
+          <td id={"app-#{app.slug}-secret"} class="px-3 py-2">
+            <span
+              :if={Admin.App.native?(app)}
+              class="font-mono text-xs text-muted-foreground"
+              title="A native app is a public client: it has no client secret."
+            >
+              public
+            </span>
+            <.status_badge
+              :if={!Admin.App.native?(app)}
+              status={if app.client_secret_hash, do: "running", else: "idle"}
+            />
           </td>
           <td class="px-3 py-2 text-right whitespace-nowrap">
             <.link
@@ -3062,6 +3072,7 @@ defmodule YouWeb.ConsoleLive do
                 <dt class="font-mono">
                   {a.slug} <span class="text-muted-foreground">({action_label(a.action)})</span>
                   <span :if={a.first_party} class="text-signal-down">1st-party</span>
+                  <span :if={a.deletes_secret} class="text-signal-down">deletes secret</span>
                 </dt>
                 <dd class="font-mono text-right break-all">{a.callback_url}</dd>
               </div>

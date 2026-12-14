@@ -225,6 +225,27 @@ defmodule You.ConfigBundleTest do
       assert Repo.get_by!(You.Admin.App, slug: "portable").hostname_label == "portable"
     end
 
+    test "a native app keeps its application type through export and import" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "portable-cli",
+          name: "Portable CLI",
+          callback_url: "http://127.0.0.1/cb",
+          application_type: "native"
+        })
+
+      {:ok, payload} = Bundle.export() |> Vault.seal(@password) |> Vault.open(@password)
+      Repo.delete_all(You.Admin.App)
+
+      assert {:ok, preview} = Bundle.preview(payload)
+      assert {:ok, _summary} = Bundle.import(payload)
+
+      app = Repo.get_by!(You.Admin.App, slug: "portable-cli")
+      assert app.application_type == :native
+      assert app.client_secret_hash == nil
+      assert preview.apps != []
+    end
+
     test "import upserts and never deletes" do
       sealed = Bundle.export() |> Vault.seal(@password)
 
@@ -319,6 +340,47 @@ defmodule You.ConfigBundleTest do
       assert Settings.get(:erlang_cookie) == ""
       assert Settings.get(:api_token) == ""
       assert Settings.get(:scim_bearer_token) == ""
+    end
+  end
+
+  describe "native apps in the preview" do
+    test "a native callback on another port or host is no change" do
+      {:ok, _app, nil} =
+        Admin.create_app(%{
+          slug: "cli",
+          name: "CLI",
+          callback_url: "http://127.0.0.1/cb",
+          application_type: "native"
+        })
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{
+            "slug" => "cli",
+            "name" => "CLI",
+            "callback_url" => "http://[::1]:9000/cb",
+            "application_type" => "native"
+          }
+        ]
+      }
+
+      assert {:ok, %{apps: [%{action: :unchanged}]}} = Bundle.preview(payload)
+    end
+
+    test "a web app that becomes native is privileged: its secret goes" do
+      {:ok, _app, _secret} =
+        Admin.create_app(%{slug: "was-web", name: "Was web", callback_url: "http://127.0.0.1/cb"})
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "was-web", "application_type" => "native"}]
+      }
+
+      assert {:ok, %{apps: [diff]} = preview} = Bundle.preview(payload)
+      assert diff.deletes_secret
+      assert diff.privileged?
+      assert preview.privileged?
     end
   end
 

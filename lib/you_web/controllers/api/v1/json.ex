@@ -28,6 +28,7 @@ defmodule YouWeb.API.V1.JSON do
       callback_url: app.callback_url,
       launch_url: app.launch_url,
       first_party: app.first_party,
+      application_type: app.application_type,
       # nil means "follow the instance setting"
       jwt_expiry_hours: app.jwt_expiry_hours,
       code_expiry_minutes: app.code_expiry_minutes,

@@ -50,18 +50,18 @@ defmodule You.Admin do
   @rand_size 32
 
   @doc """
-  Registers a new app. Generates a client secret, stores its SHA-256 hash,
-  and returns the plaintext secret once.
+  Registers a new app. For a `web` app, generates a client secret, stores its
+  SHA-256 hash, and returns the plaintext secret once. A `native` app is a
+  public client and gets no secret: the third element is `nil`.
 
-  Returns `{:ok, app, client_secret}` or `{:error, changeset}`.
+  Returns `{:ok, app, client_secret | nil}` or `{:error, changeset}`.
   """
   def create_app(attrs) do
-    secret = :crypto.strong_rand_bytes(@rand_size) |> Base.url_encode64(padding: false)
-    hashed = :crypto.hash(@hash_algorithm, secret)
+    changeset = %App{} |> App.changeset(attrs) |> validate_loopback_owner()
+    secret = unless App.native?(Ecto.Changeset.apply_changes(changeset)), do: new_secret()
 
-    %App{}
-    |> App.changeset(attrs)
-    |> Ecto.Changeset.put_change(:client_secret_hash, hashed)
+    changeset
+    |> put_secret_hash(secret)
     |> Repo.insert()
     |> case do
       {:ok, app} ->
@@ -73,18 +73,37 @@ defmodule You.Admin do
     end
   end
 
+  defp new_secret,
+    do: :crypto.strong_rand_bytes(@rand_size) |> Base.url_encode64(padding: false)
+
+  defp put_secret_hash(changeset, nil), do: changeset
+
+  defp put_secret_hash(changeset, secret),
+    do: Ecto.Changeset.put_change(changeset, :client_secret_hash, hash_secret(secret))
+
+  defp hash_secret(secret), do: :crypto.hash(@hash_algorithm, secret)
+
   @doc """
   Rotates the client secret for an existing app. Stores the new hash and
   returns the plaintext secret once.
 
+  A `native` app is a public client and has no secret, so the function
+  refuses the rotation with an error on `client_secret_hash`.
+
   Returns `{:ok, app, new_secret}` or `{:error, changeset}`.
   """
+  def rotate_app_secret(%App{application_type: :native} = app) do
+    {:error,
+     app
+     |> Ecto.Changeset.change()
+     |> Ecto.Changeset.add_error(:client_secret_hash, "a native app has no client secret")}
+  end
+
   def rotate_app_secret(%App{} = app) do
-    secret = :crypto.strong_rand_bytes(@rand_size) |> Base.url_encode64(padding: false)
-    hashed = :crypto.hash(@hash_algorithm, secret)
+    secret = new_secret()
 
     app
-    |> Ecto.Changeset.change(client_secret_hash: hashed)
+    |> Ecto.Changeset.change(client_secret_hash: hash_secret(secret))
     |> Repo.update()
     |> case do
       {:ok, app} ->
@@ -404,6 +423,7 @@ defmodule You.Admin do
     result =
       app
       |> App.changeset(attrs)
+      |> validate_loopback_owner()
       |> Repo.update()
 
     # Only on success: a rejected changeset that still emitted would put a
@@ -509,6 +529,10 @@ defmodule You.Admin do
   Finds the registered app whose callback URL is an exact match for the given URL.
   Returns `{:ok, app}` or `:error`.
 
+  One exception: a `native` app (RFC 8252) also matches its loopback callback
+  on any port, with the host `127.0.0.1` or `[::1]`. The scheme, the path and
+  the query must still match exactly. See `You.Admin.App.loopback_form/1`.
+
   Exact match, not prefix: a prefix match lets a registered `https://app.com/cb`
   approve a redirect to `https://app.com/cb.attacker.com/…`, i.e. an open
   redirect that leaks the auth code. Consumers must register their exact
@@ -516,8 +540,64 @@ defmodule You.Admin do
   """
   def lookup_app_by_callback(callback_url) when is_binary(callback_url) do
     case Repo.get_by(App, callback_url: callback_url) do
-      nil -> :error
+      nil -> lookup_native_app_by_loopback(callback_url)
       app -> {:ok, app}
+    end
+  end
+
+  # A web callback on a loopback IP and a native callback with the same
+  # loopback form would match the same redirects: the exact web match would
+  # take the flows of the native app on one port. One loopback form belongs
+  # to one app, so the second app gets an error on `callback_url`.
+  defp validate_loopback_owner(%Ecto.Changeset{valid?: true} = changeset) do
+    app = Ecto.Changeset.apply_changes(changeset)
+
+    if loopback_owner(app) do
+      Ecto.Changeset.add_error(
+        changeset,
+        :callback_url,
+        "has the same loopback address as the callback of another app"
+      )
+    else
+      changeset
+    end
+  end
+
+  defp validate_loopback_owner(changeset), do: changeset
+
+  defp loopback_owner(%App{callback_url: url} = app) when is_binary(url) do
+    with {:ok, form} <- App.loopback_form(url) do
+      others =
+        if app.id, do: from(a in App, where: a.id != ^app.id), else: from(a in App)
+
+      if App.native?(app) do
+        from(a in others,
+          where:
+            a.application_type == :web and
+              (like(a.callback_url, "http://127.0.0.1%") or like(a.callback_url, "http://[::1]%"))
+        )
+        |> Repo.all()
+        |> Enum.any?(&(App.loopback_form(&1.callback_url) == {:ok, form}))
+      else
+        Repo.exists?(
+          from(a in others, where: a.application_type == :native and a.callback_url == ^form)
+        )
+      end
+    else
+      :error -> false
+    end
+  end
+
+  defp loopback_owner(_app), do: false
+
+  # RFC 8252 section 7.3: only a `native` app matches a loopback redirect on
+  # any port. A `web` app keeps the exact match above.
+  defp lookup_native_app_by_loopback(callback_url) do
+    with {:ok, form} <- App.loopback_form(callback_url),
+         %App{} = app <- Repo.get_by(App, callback_url: form, application_type: :native) do
+      {:ok, app}
+    else
+      _ -> :error
     end
   end
 end

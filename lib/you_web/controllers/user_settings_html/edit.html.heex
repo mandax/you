@@ -15,7 +15,12 @@
         <div class="text-sm font-medium truncate">{@single_app.name}</div>
         <div class="text-xs text-muted-foreground">You are signed in to this application.</div>
       </div>
-      <.button size="sm" href={You.Admin.App.launch_target(@single_app)} id="open-single-app">
+      <.button
+        :if={You.Admin.App.launch_target(@single_app)}
+        size="sm"
+        href={You.Admin.App.launch_target(@single_app)}
+        id="open-single-app"
+      >
         Open {@single_app.name}
       </.button>
     </section>

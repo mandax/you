@@ -78,6 +78,19 @@ defmodule YouWeb.API.V1.AppsControllerTest do
       refute Map.has_key?(app, "client_secret_hash")
     end
 
+    test "creates a native app with no client secret", %{conn: conn} do
+      conn =
+        post(conn, ~p"/api/v1/apps", %{
+          "slug" => "example-cli",
+          "name" => "Example CLI",
+          "callback_url" => "http://127.0.0.1/cb",
+          "application_type" => "native"
+        })
+
+      assert %{"data" => %{"application_type" => "native", "client_secret" => nil}} =
+               json_response(conn, 201)
+    end
+
     test "missing required fields is 422", %{conn: conn} do
       conn = post(conn, ~p"/api/v1/apps", %{"slug" => "incomplete"})
 

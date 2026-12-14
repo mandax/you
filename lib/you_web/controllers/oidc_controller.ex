@@ -2,8 +2,11 @@ defmodule YouWeb.OIDCController do
   use YouWeb, :controller
 
   alias You.Accounts
+  alias You.DeviceAuthorizations
   alias You.JWT
   alias You.OIDC
+
+  @device_code_grant "urn:ietf:params:oauth:grant-type:device_code"
 
   @doc """
   GET /.well-known/openid-configuration
@@ -26,9 +29,10 @@ defmodule YouWeb.OIDCController do
       userinfo_endpoint: "#{base}/oauth/userinfo",
       introspection_endpoint: "#{base}/oauth/introspect",
       revocation_endpoint: "#{base}/oauth/revoke",
+      device_authorization_endpoint: "#{base}/oauth/device_authorization",
       jwks_uri: "#{base}/.well-known/jwks.json",
       response_types_supported: ["code"],
-      grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: ["authorization_code", "refresh_token", @device_code_grant],
       code_challenge_methods_supported: ["S256"],
       scopes_supported: ["email", "profile", "roles"],
       id_token_signing_alg_values_supported: ["EdDSA"],
@@ -38,7 +42,18 @@ defmodule YouWeb.OIDCController do
         "client_secret_post",
         "none"
       ],
-      claims_supported: ["iss", "sub", "aud", "exp", "iat", "email", "name", "role"]
+      revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+      claims_supported: [
+        "iss",
+        "sub",
+        "aud",
+        "exp",
+        "iat",
+        "email",
+        "name",
+        "role",
+        "client_id"
+      ]
     }
 
     json(conn, config)
@@ -69,6 +84,12 @@ defmodule YouWeb.OIDCController do
       trusted by transport and needs no credentials.
     * `refresh_token`: rotates a refresh token (single-use) and issues a
       fresh token set for the same user and scopes.
+    * `urn:ietf:params:oauth:grant-type:device_code` (RFC 8628): one poll of
+      a device authorization request. A native app sends `device_code` and
+      `client_id`. Until a user approves the request, the answer is
+      `authorization_pending`, or `slow_down` when the app polls faster
+      than the `interval`. Then the answer is the token set (one time), or
+      `access_denied` or `expired_token`.
 
   ## Client authentication
 
@@ -83,10 +104,26 @@ defmodule YouWeb.OIDCController do
   An exchange presenting neither is rejected with `invalid_client`, and so is a
   code redeemed by a client other than the one it was issued to.
   """
+  def create_token(conn, %{"grant_type" => @device_code_grant} = params) do
+    with %{"device_code" => device_code} when is_binary(device_code) <- params,
+         client_id when is_binary(client_id) <- device_client_id(conn, params),
+         {:ok, app} <- OIDC.authenticate_public_client(client_id) do
+      device_code
+      |> DeviceAuthorizations.poll(app.slug)
+      |> device_token_response(conn)
+    else
+      {:error, :invalid_client} ->
+        reject_client(conn, "Only a native app can use the device code grant.")
+
+      _ ->
+        invalid_request(conn, "Missing required parameter: device_code or client_id.")
+    end
+  end
+
   def create_token(conn, %{"grant_type" => "refresh_token"} = params) do
-    with {:ok, client_id} <- token_client(conn, params),
+    with {:ok, client} <- token_client(conn, params),
          %{"refresh_token" => refresh_token} <- params do
-      exchange_refresh_token(conn, refresh_token, client_id)
+      exchange_refresh_token(conn, refresh_token, client)
     else
       {:error, :invalid_client} ->
         reject_client(conn, "Client authentication failed.")
@@ -103,8 +140,23 @@ defmodule YouWeb.OIDCController do
       {:ok, app} ->
         exchange_auth_code(conn, code, verifier, app.slug, true)
 
+      {:public, client_id} when is_binary(verifier) ->
+        exchange_auth_code(conn, code, verifier, client_id, false)
+
       :none when is_binary(verifier) ->
-        exchange_auth_code(conn, code, verifier, params["client_id"], false)
+        case params["client_id"] do
+          client_id when is_binary(client_id) ->
+            exchange_auth_code(conn, code, verifier, client_id, false)
+
+          _ ->
+            invalid_request(
+              conn,
+              "A public client must send client_id with the code_verifier (RFC 6749 section 4.1.3)."
+            )
+        end
+
+      {:public, _client_id} ->
+        exchange_failure(conn, :no_client_auth)
 
       :none ->
         exchange_failure(conn, :no_client_auth)
@@ -116,6 +168,60 @@ defmodule YouWeb.OIDCController do
 
   def create_token(conn, _params) do
     invalid_request(conn, "Missing required parameter: code.")
+  end
+
+  @doc """
+  POST /oauth/device_authorization
+
+  RFC 8628 section 3.1: a native app asks for a device code and a user code.
+  The app shows the user code and `verification_uri` to the user, and then
+  polls the token endpoint with the device code.
+
+  Only a `native` app can use the grant. A native app is a public client, so
+  `client_id` alone identifies it.
+  """
+  def device_authorization(conn, params) do
+    case device_client_id(conn, params) do
+      client_id when is_binary(client_id) -> start_device_authorization(conn, client_id, params)
+      {:error, :invalid_client} -> reject_client(conn, "Only a native app can use this grant.")
+      nil -> invalid_request(conn, "Missing required parameter: client_id.")
+    end
+  end
+
+  defp start_device_authorization(conn, client_id, params) do
+    case DeviceAuthorizations.start(client_id, params["scope"]) do
+      {:ok, started} ->
+        verification_uri = YouWeb.Endpoint.url() <> "/device"
+
+        json(conn, %{
+          device_code: started.device_code,
+          user_code: started.user_code,
+          verification_uri: verification_uri,
+          verification_uri_complete:
+            verification_uri <> "?" <> URI.encode_query(user_code: started.user_code),
+          expires_in: started.expires_in,
+          interval: started.interval
+        })
+
+      {:error, :invalid_client} ->
+        reject_client(conn, "Unknown client.")
+
+      {:error, :unauthorized_client} ->
+        conn
+        |> put_status(:bad_request)
+        |> json(%{
+          error: "unauthorized_client",
+          error_description: "Only a native app can use the device authorization grant."
+        })
+
+      {:error, _reason} ->
+        conn
+        |> put_status(:service_unavailable)
+        |> json(%{
+          error: "temporarily_unavailable",
+          error_description: "No free user code. Try again."
+        })
+    end
   end
 
   @doc """
@@ -161,15 +267,20 @@ defmodule YouWeb.OIDCController do
   @doc """
   POST /oauth/revoke
 
-  RFC 7009 token revocation: adds the token's JTI to the blocklist. Client
-  authentication is required as for introspection; per spec the response is
-  always 200 for authenticated requests, even when the token is unknown,
-  malformed, or already revoked.
+  RFC 7009 token revocation of a refresh token or a JWT (`OIDC.revoke/3`).
+
+    * A confidential client authenticates with `client_id` + `client_secret`
+      in the body, as for introspection.
+    * A public client (a `native` app) sends `client_id` alone.
+
+  A client revokes only its own tokens. The spec makes the response 200 for
+  each authenticated client, also when the token is unknown, malformed,
+  already revoked, or the token of another client.
   """
   def revoke(conn, params) do
-    case OIDC.authenticate_client(params["client_id"], params["client_secret"]) do
-      {:ok, _app} ->
-        if token = params["token"], do: JWT.revoke(token)
+    case revoking_client(conn, params) do
+      {:ok, client_id, kind} ->
+        OIDC.revoke(params["token"], client_id, kind)
         json(conn, %{})
 
       {:error, :invalid_client} ->
@@ -179,11 +290,33 @@ defmodule YouWeb.OIDCController do
     end
   end
 
+  defp revoking_client(conn, params) do
+    case presented_credentials(conn, params) do
+      {:public, client_id} ->
+        public_revoking_client(client_id)
+
+      {client_id, secret} ->
+        with {:ok, app} <- OIDC.authenticate_client(client_id, secret),
+             do: {:ok, app.slug, :confidential}
+
+      :none ->
+        public_revoking_client(params["client_id"])
+    end
+  end
+
+  defp public_revoking_client(client_id) do
+    with {:ok, app} <- OIDC.authenticate_public_client(client_id),
+         do: {:ok, app.slug, :public}
+  end
+
   defp exchange_auth_code(conn, code, verifier, client_id, authenticated?) do
     case Accounts.consume_auth_code(code, verifier, client_authenticated: authenticated?) do
       {:ok, user, scopes, app_slug} ->
         if issued_to?(app_slug, client_id) do
-          response = OIDC.issue_token_response(user, scopes, client_id, nil, app_slug)
+          client_auth = if authenticated?, do: :confidential, else: :public
+
+          response =
+            OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
 
           :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
             user_id: user.id,
@@ -237,61 +370,130 @@ defmodule YouWeb.OIDCController do
     end
   end
 
+  defp device_token_response({:ok, user, scopes, app_slug}, conn) do
+    response = OIDC.issue_token_response(user, scopes, app_slug, nil, app_slug, :public)
+
+    :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
+      user_id: user.id,
+      scopes: scopes,
+      grant: "device_code"
+    })
+
+    json(conn, response)
+  end
+
+  # `authorization_pending` and `slow_down` come back at each poll, so only
+  # the final answers go into the audit trail.
+  defp device_token_response({:error, reason}, conn) do
+    if reason in [:access_denied, :expired_token, :invalid_grant, :unauthorized_client] do
+      :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
+        result: :failure,
+        reason: reason,
+        grant: "device_code"
+      })
+    end
+
+    conn
+    |> put_status(:bad_request)
+    |> json(%{error: Atom.to_string(reason)})
+  end
+
   defp issued_to?(nil, _client_id), do: true
-  defp issued_to?(_app_slug, nil), do: true
   defp issued_to?(app_slug, client_id), do: app_slug == client_id
 
-  defp exchange_refresh_token(conn, refresh_token, client_id) do
-    case Accounts.rotate_refresh_token(refresh_token) do
+  defp exchange_refresh_token(conn, refresh_token, client) do
+    case Accounts.rotate_refresh_token(refresh_token, client) do
       {:ok, user, scopes, new_refresh_token, app_slug} ->
-        if issued_to?(app_slug, client_id) do
-          response =
-            OIDC.issue_token_response(user, scopes, client_id, new_refresh_token, app_slug)
+        response =
+          OIDC.issue_token_response(
+            user,
+            scopes,
+            refresh_audience(app_slug, client),
+            new_refresh_token,
+            app_slug
+          )
 
-          :telemetry.execute([:you, :audit, :token, :refresh], %{}, %{
-            user_id: user.id,
-            scopes: scopes
-          })
+        :telemetry.execute([:you, :audit, :token, :refresh], %{}, %{
+          user_id: user.id,
+          scopes: scopes
+        })
 
-          conn
-          |> put_status(:ok)
-          |> json(response)
-        else
-          :telemetry.execute([:you, :audit, :token, :refresh], %{}, %{
-            result: :failure,
-            reason: :client_mismatch
-          })
+        conn
+        |> put_status(:ok)
+        |> json(response)
 
-          invalid_grant(conn, "The refresh token was issued to a different client.")
-        end
+      {:error, :client_mismatch} ->
+        :telemetry.execute([:you, :audit, :token, :refresh], %{}, %{
+          result: :failure,
+          reason: :client_mismatch
+        })
+
+        invalid_grant(conn, "The refresh token was issued to a different client.")
 
       {:error, :invalid} ->
         invalid_grant(conn, "The refresh token is invalid or has expired.")
     end
   end
 
+  # The app of the new tokens. A bound token names its app, and the client
+  # check passed. A token with no app (from before refresh tokens named their
+  # app) gets the claims of an app only when the client proved its secret,
+  # never from a `client_id` alone.
+  defp refresh_audience(nil, {:confidential, slug}), do: slug
+  defp refresh_audience(nil, _client), do: nil
+  defp refresh_audience(app_slug, _client), do: app_slug
+
+  # The client of a refresh request: `{:confidential, slug}` when a secret
+  # proves it, `{:public, client_id}` when it sends only its `client_id`, or
+  # nil. `Accounts.rotate_refresh_token/2` decides if the token accepts it.
   defp token_client(conn, params) do
     case authenticate_token_client(conn, params) do
-      {:ok, app} -> {:ok, app.slug}
-      :none -> {:ok, params["client_id"]}
+      {:ok, app} -> {:ok, {:confidential, app.slug}}
+      {:public, client_id} -> {:ok, {:public, client_id}}
+      :none -> {:ok, public_client(params["client_id"])}
       error -> error
     end
   end
 
-  defp authenticate_token_client(conn, params) do
+  # A native app has no secret: it sends its `client_id` in the body, or in
+  # HTTP Basic with an empty password. A request with a secret is not from a
+  # native app.
+  defp device_client_id(conn, params) do
     case presented_credentials(conn, params) do
-      {client_id, client_secret} -> OIDC.authenticate_client(client_id, client_secret)
-      :none -> :none
+      {:public, client_id} -> client_id
+      :none -> with {:public, client_id} <- public_client(params["client_id"]), do: client_id
+      {_client_id, _secret} -> {:error, :invalid_client}
     end
   end
 
-  defp presented_credentials(conn, params) do
-    case Plug.BasicAuth.parse_basic_auth(conn) do
-      {client_id, client_secret} ->
-        {decode_credential(client_id), decode_credential(client_secret)}
+  defp public_client(client_id) when is_binary(client_id), do: {:public, client_id}
+  defp public_client(_client_id), do: nil
 
-      :error ->
-        body_credentials(params)
+  defp authenticate_token_client(conn, params) do
+    case presented_credentials(conn, params) do
+      {:public, client_id} -> {:public, client_id}
+      :none -> :none
+      {client_id, client_secret} -> OIDC.authenticate_client(client_id, client_secret)
+    end
+  end
+
+  # The client credentials of a request: HTTP Basic first, then the body.
+  # Returns `{client_id, client_secret}`, `{:public, client_id}` for an empty
+  # secret, or `:none`. RFC 6749 section 2.3.1 allows an empty secret, and
+  # many libraries send one for a public client, so it counts as absent.
+  defp presented_credentials(conn, params) do
+    credentials =
+      case Plug.BasicAuth.parse_basic_auth(conn) do
+        {client_id, client_secret} ->
+          {decode_credential(client_id), decode_credential(client_secret)}
+
+        :error ->
+          body_credentials(params)
+      end
+
+    case credentials do
+      {client_id, ""} -> {:public, client_id}
+      credentials -> credentials
     end
   end
 
@@ -301,7 +503,6 @@ defmodule YouWeb.OIDCController do
 
   defp body_credentials(_params), do: :none
 
-  # RFC 6749 §2.3.1 form-urlencodes both halves of the Basic credential.
   defp decode_credential(value) do
     URI.decode_www_form(value)
   rescue

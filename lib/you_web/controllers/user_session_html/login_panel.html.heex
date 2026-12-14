@@ -35,11 +35,7 @@
       <p :if={!@current_scope} class="mt-2 text-sm text-muted-foreground">
         New here?
         <.link
-          navigate={
-            if @callback_url,
-              do: ~p"/users/register?callback_url=#{URI.encode(@callback_url)}",
-              else: ~p"/users/register"
-          }
+          navigate={~p"/users/register?#{YouWeb.OAuthFlow.link_params(@conn)}"}
           class="font-medium text-foreground hover:underline"
           data-brand-text
         >
@@ -97,11 +93,7 @@
             /> Stay logged in
           </label>
           <.link
-            navigate={
-              if @callback_url,
-                do: ~p"/users/reset-password?callback_url=#{URI.encode(@callback_url)}",
-                else: ~p"/users/reset-password"
-            }
+            navigate={~p"/users/reset-password?#{YouWeb.OAuthFlow.link_params(@conn)}"}
             class="font-medium text-foreground hover:underline"
             data-brand-text
           >

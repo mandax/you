@@ -20,7 +20,7 @@ defmodule You.IAM.Claims do
   write time and filtered again here.
   """
   def build_scoped_claims(user, scopes, app_slug \\ nil) do
-    base = %{sub: user.id, app: "you"}
+    base = put_client_id(%{sub: user.id, app: "you"}, app_slug)
 
     # Only on guests: an absent `guest` claim means a real account, so a
     # consumer reading `payload["guest"]` gets nil rather than a claim it has
@@ -37,6 +37,14 @@ defmodule You.IAM.Claims do
 
     Map.merge(custom_claims(app_slug), issued)
   end
+
+  # RFC 9068 section 2.2: `client_id` names the app that got the token.
+  # Revocation (`You.OIDC.revoke/3`) uses it, so that one client cannot
+  # revoke the token of another.
+  defp put_client_id(claims, app_slug) when is_binary(app_slug),
+    do: Map.put(claims, :client_id, app_slug)
+
+  defp put_client_id(claims, _app_slug), do: claims
 
   @doc """
   The static claims declared by the app with this slug, or `%{}`.

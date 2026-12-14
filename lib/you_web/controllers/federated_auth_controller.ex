@@ -1,6 +1,8 @@
 defmodule YouWeb.FederatedAuthController do
   use YouWeb, :controller
 
+  plug YouWeb.Plugs.RequirePkce when action in [:authorize]
+
   alias YouWeb.AuthMethods
   alias You.{Accounts, Admin, IdentityProviders}
 

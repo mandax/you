@@ -45,6 +45,7 @@ defmodule You.CustomClaimsTest do
       assert Claims.build_scoped_claims(user, ["email"], app.slug) == %{
                sub: user.id,
                app: "you",
+               client_id: app.slug,
                email: user.email
              }
     end
