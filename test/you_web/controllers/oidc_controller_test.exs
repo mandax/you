@@ -67,6 +67,7 @@ defmodule YouWeb.OIDCControllerTest do
                "id_token_signing_alg_values_supported" => ["EdDSA"],
                "subject_types_supported" => ["public"],
                "token_endpoint_auth_methods_supported" => auth_methods,
+               "revocation_endpoint_auth_methods_supported" => revocation_methods,
                "claims_supported" => claims_supported
              } = json_response(conn, 200)
 
@@ -88,6 +89,13 @@ defmodule YouWeb.OIDCControllerTest do
       assert "client_secret_basic" in auth_methods
       assert "client_secret_post" in auth_methods
       assert "none" in auth_methods
+
+      assert Enum.sort(revocation_methods) == [
+               "client_secret_basic",
+               "client_secret_post",
+               "none"
+             ]
+
       assert "iss" in claims_supported
       assert "aud" in claims_supported
     end

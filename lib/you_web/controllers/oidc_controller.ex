@@ -43,7 +43,11 @@ defmodule YouWeb.OIDCController do
         "client_secret_post",
         "none"
       ],
-      revocation_endpoint_auth_methods_supported: ["client_secret_post", "none"],
+      revocation_endpoint_auth_methods_supported: [
+        "client_secret_basic",
+        "client_secret_post",
+        "none"
+      ],
       claims_supported: [
         "iss",
         "sub",
