@@ -395,10 +395,14 @@ defmodule YouWeb.OIDCController do
   defp exchange_refresh_token(conn, refresh_token, client) do
     case Accounts.rotate_refresh_token(refresh_token, client) do
       {:ok, user, scopes, new_refresh_token, app_slug} ->
-        client_id = with {_auth, id} <- client, do: id
-
         response =
-          OIDC.issue_token_response(user, scopes, client_id, new_refresh_token, app_slug)
+          OIDC.issue_token_response(
+            user,
+            scopes,
+            refresh_audience(app_slug, client),
+            new_refresh_token,
+            app_slug
+          )
 
         :telemetry.execute([:you, :audit, :token, :refresh], %{}, %{
           user_id: user.id,
@@ -421,6 +425,14 @@ defmodule YouWeb.OIDCController do
         invalid_grant(conn, "The refresh token is invalid or has expired.")
     end
   end
+
+  # The app of the new tokens. A bound token names its app, and the client
+  # check passed. A token with no app (from before refresh tokens named their
+  # app) gets the claims of an app only when the client proved its secret,
+  # never from a `client_id` alone.
+  defp refresh_audience(nil, {:confidential, slug}), do: slug
+  defp refresh_audience(nil, _client), do: nil
+  defp refresh_audience(app_slug, _client), do: app_slug
 
   # The client of a refresh request: `{:confidential, slug}` when a secret
   # proves it, `{:public, client_id}` when it sends only its `client_id`, or
