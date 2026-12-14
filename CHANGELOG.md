@@ -45,8 +45,14 @@ of them at once.
   token with an app now goes only to that app: a web app sends its client
   secret, a native app sends its `client_id`. Before, a request with no
   client, or with the `client_id` of a web app and no secret, got new
-  tokens. A refresh token with no app works as before. Check that each app
-  sends its credentials on the refresh request.
+  tokens. A refused request leaves the refresh token valid for its own app.
+  A refresh token with no app works as before. Check that each app sends
+  its credentials on the refresh request.
+- An empty `client_secret` (in the body, or HTTP Basic with an empty
+  password) now counts as absent on `/oauth/token` and `/oauth/revoke`
+  (RFC 6749 section 2.3.1). A native app then takes the public path. A web
+  app still gets `invalid_client`. `/oauth/revoke` now also accepts HTTP
+  Basic credentials.
 - An authorization request for a native app with no PKCE challenge now ends
   at the start, on each entry point (login, magic link, registration,
   password reset, social login), with `invalid_request` to the callback.
@@ -59,6 +65,9 @@ of them at once.
 - A callback URL with a query got a second `?` in the code and error
   redirects. You now adds `code`, `state` and `error` to the query of the
   callback.
+- The sign-up and password-reset emails now carry the `code_challenge` and
+  the `state` of the app flow, the same as the magic link. Before, a link
+  that the user opened in another browser lost them.
 
 ## 0.4.1 — Per-app hostnames, console navigation, and auth-boundary hardening
 
