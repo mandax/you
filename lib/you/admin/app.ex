@@ -181,20 +181,40 @@ defmodule You.Admin.App do
   `http://127.0.0.1:<port>` and `http://127.0.0.1:<port>/` give the same form.
   """
   def loopback_form(url) when is_binary(url) do
-    case URI.parse(url) do
-      %URI{scheme: "http", host: host, userinfo: nil, fragment: nil} = uri
+    uri = URI.parse(url)
+
+    case uri do
+      %URI{scheme: "http", host: host, userinfo: nil, fragment: nil}
       when host in @loopback_hosts ->
-        {:ok,
-         URI.to_string(%URI{
-           scheme: "http",
-           host: "127.0.0.1",
-           path: if(uri.path in [nil, ""], do: "/", else: uri.path),
-           query: uri.query
-         })}
+        if loopback_authority?(uri.authority), do: {:ok, loopback_url(uri)}, else: :error
 
       _ ->
         :error
     end
+  end
+
+  # `URI.parse/1` reads `127.0.0.1:abc.evil.com` as the host `127.0.0.1` on
+  # port 80. Thus the authority must be exactly the host, or the host and a
+  # port from 1 to 65535 with no leading zero.
+  @loopback_authority ~r/\A(?:127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?\z/
+
+  defp loopback_authority?(authority) when is_binary(authority) do
+    case Regex.run(@loopback_authority, authority) do
+      [_authority] -> true
+      [_authority, port] -> String.to_integer(port) <= 65_535
+      nil -> false
+    end
+  end
+
+  defp loopback_authority?(_authority), do: false
+
+  defp loopback_url(uri) do
+    URI.to_string(%URI{
+      scheme: "http",
+      host: "127.0.0.1",
+      path: if(uri.path in [nil, ""], do: "/", else: uri.path),
+      query: uri.query
+    })
   end
 
   @doc "How an app's login page picks a theme. `system` follows the visitor."

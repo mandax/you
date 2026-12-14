@@ -44,6 +44,22 @@ defmodule You.NativeAppsTest do
     end
   end
 
+  test "loopback_form/1 refuses an authority that is not exactly the host and a port" do
+    for url <- [
+          "http://127.0.0.1:abc.evil.com/cb",
+          "http://127.0.0.1:/cb",
+          "http://127.0.0.1:0/cb",
+          "http://127.0.0.1:65536/cb",
+          "http://127.0.0.1:08080/cb",
+          "http://[::1]:x/cb"
+        ] do
+      assert Admin.App.loopback_form(url) == :error, url
+    end
+
+    assert Admin.App.loopback_form("http://127.0.0.1:65535/cb") == {:ok, "http://127.0.0.1/cb"}
+    assert Admin.App.loopback_form("http://[::1]:1/cb") == {:ok, "http://127.0.0.1/cb"}
+  end
+
   test "loopback_form/1 writes an empty path as /" do
     assert Admin.App.loopback_form("http://127.0.0.1:8080") == {:ok, "http://127.0.0.1/"}
     assert Admin.App.loopback_form("http://[::1]:8080?x=1") == {:ok, "http://127.0.0.1/?x=1"}
