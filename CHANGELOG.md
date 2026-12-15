@@ -145,7 +145,9 @@ of them at once.
   the app again to see its card. Hidden cards come back after the upgrade.
   No migration.
 - The button that removes an app from the account hub is now visible on a
-  touch screen and on keyboard focus, not only on mouse hover.
+  touch screen and on keyboard focus, not only on mouse hover. It no longer
+  covers the arrow of the card. On a narrow screen, the account navigation is
+  now above the page, so the cards fit the screen.
 - **The remove button of the account hub now stops the access of the app.**
   It deleted only the consent, so the app could still refresh its tokens. It
   now also deletes the refresh tokens, the unused authorization codes and the
