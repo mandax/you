@@ -1101,6 +1101,7 @@ defmodule You.Accounts do
     :telemetry.execute([:you, :audit, :consent, :grant], %{}, %{
       user_id: user.id,
       app_id: app.id,
+      app_slug: app.slug,
       scopes: scopes
     })
 
@@ -1133,13 +1134,28 @@ defmodule You.Accounts do
   Deletes the user's consent row(s) for the app. Scoped to the user;
   other users' consents for the same app are untouched.
 
+  Emits a `consent:revoke` audit event for each deleted consent.
+
   Returns `{count, nil}` where count is the number of consents deleted.
   """
   def revoke_app_access(%User{id: user_id}, app_id) do
-    Repo.delete_all(
-      from c in Consent,
-        where: c.user_id == ^user_id and c.app_id == ^app_id
-    )
+    {count, consents} =
+      Repo.delete_all(
+        from c in Consent,
+          where: c.user_id == ^user_id and c.app_id == ^app_id,
+          select: c
+      )
+
+    for %Consent{app: app} = consent <- Repo.preload(consents, :app) do
+      :telemetry.execute([:you, :audit, :consent, :revoke], %{}, %{
+        user_id: user_id,
+        app_id: app.id,
+        app_slug: app.slug,
+        scopes: consent.scopes
+      })
+    end
+
+    {count, nil}
   end
 
   @doc """

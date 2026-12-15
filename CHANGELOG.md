@@ -137,6 +137,12 @@ of them at once.
   lifetime of the app (1 hour by default). The user then had to sign in to
   the app again to see its card. Hidden cards come back after the upgrade.
   No migration.
+- The button that removes an app from the account hub is now visible on a
+  touch screen and on keyboard focus, not only on mouse hover.
+- A revoked consent now sends the `consent:revoke` event, which the webhook
+  documentation promised. `consent:grant` now carries `app_slug`.
+- The `launch_url` of an app must now be an http(s) URL, the same as its
+  other URLs. You refuses other values in the console, the API and a bundle.
 - The token endpoint bound the first refresh token of a code exchange to no
   app. A refreshed token then lost the per-app role, and another client
   could redeem it.

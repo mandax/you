@@ -84,7 +84,6 @@ defmodule You.Accounts.ConsentTest do
     test "keeps an app after the consent expires", %{user: user, app_a: app_a} do
       {:ok, consent} = Accounts.record_consent(user, app_a, ["email"])
 
-      # Move the expiry into the past, as it is 1 hour after a login
       You.Repo.update_all(
         Ecto.Query.from(c in Accounts.Consent, where: c.id == ^consent.id),
         set: [expires_at: DateTime.add(DateTime.utc_now(), -3600, :second)]
@@ -116,6 +115,30 @@ defmodule You.Accounts.ConsentTest do
       {count, _} = Accounts.revoke_app_access(user, app.id)
       assert count == 1
       assert Accounts.list_consented_apps(user) == []
+    end
+
+    test "audits the grant and the revoke with the app slug", %{user: user, app: app} do
+      handler = "consent-audit-#{System.unique_integer([:positive])}"
+      test_pid = self()
+
+      :telemetry.attach_many(
+        handler,
+        [[:you, :audit, :consent, :grant], [:you, :audit, :consent, :revoke]],
+        fn [_, _, _, action], _measure, meta, _config ->
+          if meta.user_id == user.id, do: send(test_pid, {:audit, action, meta})
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {:ok, _} = Accounts.record_consent(user, app, ["email"])
+      Accounts.revoke_app_access(user, app.id)
+      Accounts.revoke_app_access(user, app.id)
+
+      assert_received {:audit, :grant, %{app_slug: "myapp", scopes: ["email"]}}
+      assert_received {:audit, :revoke, %{app_slug: "myapp", scopes: ["email"]}}
+      refute_received {:audit, :revoke, _meta}
     end
 
     test "is scoped to the given user", %{user: user, app: app} do
