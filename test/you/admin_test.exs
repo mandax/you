@@ -459,11 +459,18 @@ defmodule You.AdminTest do
       assert App.changeset(%App{}, Map.put(@valid_attrs, :subtitle, ok_length)).valid?
     end
 
-    test "launch_url must be an http(s) URL" do
-      assert %{launch_url: ["must be an http(s) URL"]} =
-               errors_on(
-                 App.changeset(%App{}, Map.put(@valid_attrs, :launch_url, "javascript:alert(1)"))
-               )
+    test "launch_url must be an http(s) URL with a host" do
+      for url <- ["javascript:alert(1)", "https:/path"] do
+        assert %{launch_url: ["must be an http(s) URL"]} =
+                 errors_on(App.changeset(%App{}, Map.put(@valid_attrs, :launch_url, url)))
+      end
+    end
+
+    test "launch_target/1 ignores a stored launch_url that is not http(s)" do
+      app = %App{launch_url: "javascript:alert(1)", callback_url: "https://app.example.com/cb"}
+
+      assert App.launch_target(app) == "https://app.example.com/"
+      assert App.launch_target(%{app | application_type: :native}) == nil
     end
 
     test "tos_url and privacy_url must be http(s) URLs, nil allowed" do
