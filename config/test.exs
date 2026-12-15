@@ -8,29 +8,17 @@ config :you, You.Repo,
   # so that the partitions do not share one SQLite write lock.
   database: "priv/repo/you_test#{System.get_env("MIX_TEST_PARTITION")}.db",
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2,
-  # SQLite serializes writers; under async load a blocked writer otherwise
-  # errors immediately with "Database busy". Wait for the lock instead.
-  # Comfortably above the suite's own async phase, which is what a blocked
-  # test waits on, but deliberately under Ecto's 15s default query timeout:
-  # past that the caller raises DBConnection.ConnectionError while the busy
-  # handler is still asleep inside the NIF, which is a worse failure than the
-  # one being prevented.
-  busy_timeout: 10_000,
+  # One connection, so that a test waits for the database in the queue of the
+  # pool and not inside SQLite (#161). SQLite has one writer, so two tests never
+  # write at the same time in any case. A test that waits inside SQLite sleeps in
+  # native code, and there it can suspend the test that holds the write lock:
+  # both then wait until `busy_timeout` ends, with "Database busy".
+  pool_size: 1,
+  # How long a test can wait in that queue, in milliseconds. The default (50)
+  # refuses a test that waits for only a few others.
+  queue_target: 60_000,
   journal_mode: :wal,
-  # This key does NOT affect the sandbox, contrary to what this comment used
-  # to claim (#161). The diagnosis it recorded was right — a transaction that
-  # begins as a reader and later upgrades to a writer gets SQLITE_BUSY with no
-  # busy handler, because waiting there could deadlock two readers — but the
-  # mitigation never reached the sandbox: `Ecto.Adapters.SQL.Sandbox`'s
-  # `post_checkout/3` calls `handle_begin([mode: :transaction] ++ opts, ...)`,
-  # and `Exqlite.Connection.handle_begin/2` reads `Keyword.get(options, :mode,
-  # state.default_transaction_mode)` — so the hardcoded `:transaction` wins and
-  # maps to a plain deferred `BEGIN TRANSACTION`. Nor does it apply to an
-  # explicit `Repo.transaction/2` here: inside the sandbox that is a SAVEPOINT,
-  # not a BEGIN. In the test environment this key governs nothing. The real fix is in
-  # `You.DataCase.setup_sandbox/1`, which issues a write as the transaction's
-  # first statement. Kept here for parity with dev/prod, where it does apply.
+  # The sandbox ignores this key. It is here for parity with dev and prod.
   default_transaction_mode: :immediate
 
 config :you, YouWeb.Endpoint,

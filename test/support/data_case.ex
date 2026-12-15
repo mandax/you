@@ -35,22 +35,8 @@ defmodule You.DataCase do
   @doc """
   Sets up the sandbox based on the test tags.
 
-  Two things happen here beyond the ordinary checkout.
-
-  **The transaction takes the write lock immediately.** The sandbox begins
-  each test's transaction with a hardcoded `mode: :transaction`
-  (`Ecto.Adapters.SQL.Sandbox.post_checkout/3`), which `Exqlite.Connection`
-  maps to a deferred `BEGIN TRANSACTION` — the repo's
-  `default_transaction_mode: :immediate` is never consulted for it. A
-  deferred transaction that reads before it writes is a reader holding a
-  snapshot, and SQLite fails such a writer with `SQLITE_BUSY` *immediately*,
-  without ever calling the busy handler, because waiting could deadlock two
-  readers. No `busy_timeout` can help there; that is the CI flake in #161.
-  Issuing a write as the transaction's very first statement takes the write
-  lock at a point where the busy handler still applies, so a blocked test
-  waits for the lock instead of failing. The statement matches no rows, so it
-  writes nothing; only the lock it acquires matters. It is rolled back with
-  everything else at the end of the test.
+  The pool has one connection (`config/test.exs`), so a test waits here until
+  the test before it ends.
 
   **In-flight webhook deliveries are stopped.** `You.Accounts.register_user/1`
   emits telemetry that fans out into `You.Webhooks.Dispatcher`, so any test
@@ -70,8 +56,6 @@ defmodule You.DataCase do
   """
   def setup_sandbox(tags) do
     pid = Ecto.Adapters.SQL.Sandbox.start_owner!(You.Repo, shared: not tags[:async])
-
-    You.Repo.query!("DELETE FROM schema_migrations WHERE 0")
 
     on_exit(fn ->
       stop_webhook_deliveries()
