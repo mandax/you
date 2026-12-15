@@ -22,7 +22,8 @@ defmodule YouWeb.UserDashboardController do
   end
 
   @doc """
-  Revokes the user's access to a given app (deletes their consent).
+  Revokes the access of a given app to the account of the user: the consent
+  and the grants that `You.Accounts.revoke_app_access/2` names.
   """
   def revoke(conn, %{"app_id" => app_id}) do
     user = conn.assigns.current_scope.user

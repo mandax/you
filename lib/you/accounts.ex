@@ -556,6 +556,31 @@ defmodule You.Accounts do
     end
   end
 
+  @doc """
+  Redeems a grant and issues its tokens in one transaction.
+
+  `redeem` uses up the grant and returns `{:ok, user, scopes, app_slug}` or
+  `{:error, reason}`, as `consume_auth_code/3` and
+  `You.DeviceAuthorizations.poll/2` do. `issue` gets the user, the scopes and
+  the app slug, and inserts the refresh token.
+
+  Thus `revoke_app_access/2` finds either the unused grant or the new token,
+  and no token can appear after the revoke. An error from `redeem` does not
+  roll back, so a code that failed its check stays used up.
+
+  Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`.
+  """
+  def redeem_grant(redeem, issue) when is_function(redeem, 0) and is_function(issue, 3) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        with {:ok, user, scopes, app_slug} <- redeem.() do
+          {:ok, user, scopes, app_slug, issue.(user, scopes, app_slug)}
+        end
+      end)
+
+    result
+  end
+
   defp code_issued_to(app_slug, opts) do
     case Keyword.fetch(opts, :client_id) do
       :error -> :ok
@@ -1131,9 +1156,9 @@ defmodule You.Accounts do
   @doc """
   Revokes all access the user granted to a given app.
 
-  Deletes, in one transaction, the consent of the user for the app and each
-  grant that can still give the app a token: the refresh tokens, the unused
-  authorization codes and the approved device requests. Other users and other
+  Deletes, in one transaction, the consent of the user for the app, the
+  refresh tokens and the unused authorization codes that name the app, and the
+  approved device requests. Other users and other
   apps keep theirs, and the user stays signed in to You.
 
   A JWT that the app already has stays valid until it expires: You keeps no
@@ -1153,14 +1178,8 @@ defmodule You.Accounts do
   defp revoke_app_grants(user, app) do
     {:ok, {count, scopes}} =
       Repo.transaction(fn ->
-        Repo.delete_all(
-          from t in UserToken,
-            where:
-              t.user_id == ^user.id and t.context in ["refresh", "oauth_code"] and
-                fragment("json_extract(?, '$.app')", t.meta) == ^app.slug
-        )
-
-        You.DeviceAuthorizations.delete_for(user, app)
+        Repo.delete_all(UserToken.app_grants_query(user, app.slug))
+        You.DeviceAuthorizations.delete_approved(user, app)
 
         Repo.delete_all(
           from c in Consent,

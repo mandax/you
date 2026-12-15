@@ -146,6 +146,18 @@ defmodule You.Accounts.ConsentTest do
       assert Accounts.get_user_by_session_token(session)
     end
 
+    test "a failed token issue does not use up the code", %{user: user, app: app} do
+      {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, app.slug)
+      redeem = fn -> Accounts.consume_auth_code(code, nil, client_authenticated: true) end
+
+      assert_raise RuntimeError, fn ->
+        Accounts.redeem_grant(redeem, fn _user, _scopes, _app_slug -> raise "no token" end)
+      end
+
+      assert {:ok, _, ["email"], "myapp", :issued} =
+               Accounts.redeem_grant(redeem, fn _user, _scopes, _app_slug -> :issued end)
+    end
+
     test "stops an approved device request that the app did not redeem", %{user: user} do
       {:ok, cli, nil} =
         Admin.create_app(%{
