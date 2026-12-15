@@ -1205,6 +1205,18 @@ defmodule You.Accounts do
   end
 
   @doc """
+  Deletes the refresh tokens and the unused authorization codes of all users
+  for the apps `app_slugs`.
+
+  `You.Admin` calls it when a slug leaves or joins an app. A token names its
+  app by the slug, so a later app with the same slug would own the token.
+  """
+  def delete_app_tokens(app_slugs) when is_list(app_slugs) do
+    {_count, nil} = Repo.delete_all(UserToken.app_tokens_query(app_slugs))
+    :ok
+  end
+
+  @doc """
   Checks if a valid consent exists for the given user and app.
   Returns `{:ok, scopes}` or `{:error, :no_consent}`.
   """

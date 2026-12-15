@@ -188,9 +188,13 @@ curl -X PATCH -H "Authorization: Bearer $API_TOKEN" \
   https://you.example.com/api/v1/apps/1
 ```
 
-Updatable fields: `name`, `callback_url`, `launch_url`, `first_party`,
+Updatable fields: `slug`, `name`, `callback_url`, `launch_url`, `first_party`,
 `jwt_expiry_hours`, `code_expiry_minutes`, `custom_claims`. `200` with the
 updated app under `data`.
+
+A new `slug` is a new `client_id`. It stops the refresh tokens and the unused
+codes of the app, so change the `client_id` in the app at the same time. Its
+users sign in again. A JWT that You already issued stays valid until it expires.
 
 `jwt_expiry_hours` and `code_expiry_minutes` are per-app overrides: `null`
 means the app follows the instance setting, which is the default and what
