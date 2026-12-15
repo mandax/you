@@ -385,6 +385,7 @@ defmodule You.Admin.App do
     |> validate_inclusion(:theme_mode, @theme_modes)
     |> validate_length(:headline, max: 200)
     |> validate_length(:subtitle, max: 200)
+    |> validate_change(:launch_url, &validate_http_url/2)
     |> validate_change(:logo_url, &validate_http_url/2)
     |> validate_change(:tos_url, &validate_http_url/2)
     |> validate_change(:privacy_url, &validate_http_url/2)

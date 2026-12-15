@@ -459,6 +459,13 @@ defmodule You.AdminTest do
       assert App.changeset(%App{}, Map.put(@valid_attrs, :subtitle, ok_length)).valid?
     end
 
+    test "launch_url must be an http(s) URL" do
+      assert %{launch_url: ["must be an http(s) URL"]} =
+               errors_on(
+                 App.changeset(%App{}, Map.put(@valid_attrs, :launch_url, "javascript:alert(1)"))
+               )
+    end
+
     test "tos_url and privacy_url must be http(s) URLs, nil allowed" do
       for url <- ["javascript:alert(1)", "ftp://example.com/tos", "not a url"] do
         assert %{tos_url: ["must be an http(s) URL"]} =
