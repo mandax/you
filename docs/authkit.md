@@ -350,8 +350,10 @@ flow). Each card:
 - **Opens the app** at its launch URL (or the origin of its callback URL).
   Because the user is already signed into You, the app can immediately start an
   OAuth flow and the user skips the login step (single sign-on).
-- **Has a revoke button** (hover to reveal). Revoking deletes the consent row;
-  the app must re-authorise to access the user's data again.
+- **Has a revoke button** (on hover, keyboard focus or a touch screen).
+  Revoking deletes the consent, the refresh tokens and the unused codes of the
+  user for that app, so the app gets no new token until the user authorises it
+  again. A JWT that the app already has stays valid until it expires.
 
 > The account hub is **optional**. In the headless flow, the user never needs to
 > visit You at all; the app owns the entire experience.

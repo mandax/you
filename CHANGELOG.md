@@ -139,6 +139,11 @@ of them at once.
   No migration.
 - The button that removes an app from the account hub is now visible on a
   touch screen and on keyboard focus, not only on mouse hover.
+- **The remove button of the account hub now stops the access of the app.**
+  It deleted only the consent, so the app could still refresh its tokens. It
+  now also deletes the refresh tokens, the unused authorization codes and the
+  approved device requests of that user for that app. A JWT that the app
+  already has stays valid until it expires (1 hour by default).
 - A revoked consent now sends the `consent:revoke` event, which the webhook
   documentation promised. `consent:grant` now carries `app_slug`.
 - The `launch_url` of an app must now be an http(s) URL, the same as its

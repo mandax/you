@@ -1131,27 +1131,50 @@ defmodule You.Accounts do
   @doc """
   Revokes all access the user granted to a given app.
 
-  Deletes the user's consent row(s) for the app. Scoped to the user;
-  other users' consents for the same app are untouched.
+  Deletes, in one transaction, the consent of the user for the app and each
+  grant that can still give the app a token: the refresh tokens, the unused
+  authorization codes and the approved device requests. Other users and other
+  apps keep theirs, and the user stays signed in to You.
+
+  A JWT that the app already has stays valid until it expires: You keeps no
+  list of the JWTs that it issued.
 
   Emits a `consent:revoke` audit event for each deleted consent.
 
   Returns `{count, nil}` where count is the number of consents deleted.
   """
-  def revoke_app_access(%User{id: user_id}, app_id) do
-    {count, consents} =
-      Repo.delete_all(
-        from c in Consent,
-          where: c.user_id == ^user_id and c.app_id == ^app_id,
-          select: c
-      )
+  def revoke_app_access(%User{} = user, app_id) do
+    case Repo.get(You.Admin.App, app_id) do
+      nil -> {0, nil}
+      app -> revoke_app_grants(user, app)
+    end
+  end
 
-    for %Consent{app: app} = consent <- Repo.preload(consents, :app) do
+  defp revoke_app_grants(user, app) do
+    {:ok, {count, scopes}} =
+      Repo.transaction(fn ->
+        Repo.delete_all(
+          from t in UserToken,
+            where:
+              t.user_id == ^user.id and t.context in ["refresh", "oauth_code"] and
+                fragment("json_extract(?, '$.app')", t.meta) == ^app.slug
+        )
+
+        You.DeviceAuthorizations.delete_for(user, app)
+
+        Repo.delete_all(
+          from c in Consent,
+            where: c.user_id == ^user.id and c.app_id == ^app.id,
+            select: c.scopes
+        )
+      end)
+
+    for granted <- scopes do
       :telemetry.execute([:you, :audit, :consent, :revoke], %{}, %{
-        user_id: user_id,
+        user_id: user.id,
         app_id: app.id,
         app_slug: app.slug,
-        scopes: consent.scopes
+        scopes: granted
       })
     end
 
