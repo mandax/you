@@ -132,6 +132,11 @@ of them at once.
 
 ### Fixed
 
+- **The account hub keeps a connected app until the user revokes it.** The
+  hub hid each app when its consent passed `expires_at`, which is the JWT
+  lifetime of the app (1 hour by default). The user then had to sign in to
+  the app again to see its card. Hidden cards come back after the upgrade.
+  No migration.
 - The token endpoint bound the first refresh token of a code exchange to no
   app. A refreshed token then lost the per-app role, and another client
   could redeem it.

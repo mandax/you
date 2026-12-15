@@ -1108,19 +1108,20 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Lists the distinct apps a user has an active (non-expired) consent for,
-  most-recently-granted first.
+  Lists the apps a user is connected to, most-recently-granted first.
+
+  An app stays in the list until the user revokes it. `expires_at` follows the
+  JWT lifetime of the app (1 hour by default), so it does not tell if the user
+  is still connected, and this list ignores it.
 
   Returns a list of `%You.Admin.App{}` structs.
   """
   def list_consented_apps(%User{id: user_id}) do
-    now = DateTime.utc_now()
-
     Repo.all(
       from c in Consent,
         join: a in You.Admin.App,
         on: c.app_id == a.id,
-        where: c.user_id == ^user_id and c.expires_at > ^now,
+        where: c.user_id == ^user_id,
         order_by: [desc: c.granted_at],
         select: a
     )

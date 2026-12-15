@@ -133,7 +133,7 @@ A declared permission an app requests during authorization. Controls what claims
 _Avoid_: Permission, claim, data access level
 
 **Consent**:
-A record that a user authorized an app with specific grant scopes. Stored in the `consents` table. Checked at auth code exchange time; expired or missing consent means the user must re-authorize. Expires alongside the App JWT.
+A record that a user authorized an app with specific grant scopes. Stored in the `consents` table. The account hub lists an app while its consent row exists, until the user revokes it. `expires_at` follows the App JWT lifetime and does not remove the app from the hub.
 _Avoid_: Authorization grant, permission record, approval
 
 **Anonymization**:

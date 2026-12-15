@@ -66,7 +66,7 @@ defmodule You.Accounts.ConsentTest do
       %{user: user, app_a: app_a, app_b: app_b}
     end
 
-    test "returns only apps the user has an active consent for", %{
+    test "returns only apps the user has a consent for", %{
       user: user,
       app_a: app_a
     } do
@@ -81,16 +81,17 @@ defmodule You.Accounts.ConsentTest do
       assert Accounts.list_consented_apps(user) == []
     end
 
-    test "excludes apps where consent has expired", %{user: user, app_a: app_a, app_b: _app_b} do
+    test "keeps an app after the consent expires", %{user: user, app_a: app_a} do
       {:ok, consent} = Accounts.record_consent(user, app_a, ["email"])
 
-      # Force the consent to expire
+      # Move the expiry into the past, as it is 1 hour after a login
       You.Repo.update_all(
         Ecto.Query.from(c in Accounts.Consent, where: c.id == ^consent.id),
         set: [expires_at: DateTime.add(DateTime.utc_now(), -3600, :second)]
       )
 
-      assert Accounts.list_consented_apps(user) == []
+      assert [%{id: id}] = Accounts.list_consented_apps(user)
+      assert id == app_a.id
     end
   end
 
