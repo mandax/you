@@ -31,7 +31,8 @@ of them at once.
   the console and the API, a bundle import skips a new app that has one, and a
   first boot with such a `SINGLE_APP_LAUNCH_URL` creates no app. An app that
   already has one opens at the origin of its callback URL; a native app gets no
-  link. Correct the value before you upgrade.
+  link. The host is a new condition for the other three URLs too. Correct the
+  values before you upgrade.
 - **A build of main with native apps:** a native app's refresh token from
   the in-process exchange of such a build no longer refreshes with the
   `client_id` alone. Its users sign in again.

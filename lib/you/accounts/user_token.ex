@@ -266,7 +266,7 @@ defmodule You.Accounts.UserToken do
   The refresh tokens and unused authorization codes of `user` that name the app
   `app_slug` in their metadata.
   """
-  def app_grants_query(user, app_slug) do
+  def app_tokens_query(user, app_slug) do
     from t in UserToken,
       where:
         t.user_id == ^user.id and t.context in ["refresh", "oauth_code"] and

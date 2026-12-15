@@ -565,7 +565,7 @@ defmodule You.Accounts do
   the app slug, and inserts the refresh token.
 
   Thus `revoke_app_access/2` finds either the unused grant or the new token,
-  and no token can appear after the revoke. An error from `redeem` does not
+  and no token of that grant can appear after the revoke. An error from `redeem` does not
   roll back, so a code that failed its check stays used up.
 
   Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`.
@@ -1178,7 +1178,7 @@ defmodule You.Accounts do
   defp revoke_app_grants(user, app) do
     {:ok, {count, scopes}} =
       Repo.transaction(fn ->
-        Repo.delete_all(UserToken.app_grants_query(user, app.slug))
+        Repo.delete_all(UserToken.app_tokens_query(user, app.slug))
         You.DeviceAuthorizations.delete_approved(user, app)
 
         Repo.delete_all(
