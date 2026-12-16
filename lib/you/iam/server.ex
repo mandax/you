@@ -326,9 +326,9 @@ defmodule You.IAM.Server do
     result =
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
            {:ok, user} <- authenticate_credentials(params),
-           :ok <- verify_login_mfa(user, params) do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
-
+           :ok <- verify_login_mfa(user, params),
+           {:ok, refresh} <-
+             first_party_refresh_token(user, scopes, client_id, client_secret) do
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
           user_id: user.id,
           email: user.email,
@@ -356,9 +356,9 @@ defmodule You.IAM.Server do
 
     result =
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
-           {:ok, user} <- You.Guests.create() do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
-
+           {:ok, user} <- You.Guests.create(),
+           {:ok, refresh} <-
+             first_party_refresh_token(user, scopes, client_id, client_secret) do
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
           user_id: user.id,
           method: "guest:#{client_id}",
@@ -386,9 +386,9 @@ defmodule You.IAM.Server do
     result =
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
            {:ok, guest} <- guest_from_token(jwt),
-           {:ok, user} <- upgrade(guest, params) do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
-
+           {:ok, user} <- upgrade(guest, params),
+           {:ok, refresh} <-
+             first_party_refresh_token(user, scopes, client_id, client_secret) do
         {:ok, token_bundle(user, scopes, refresh, client_id)}
       end
 
@@ -403,9 +403,9 @@ defmodule You.IAM.Server do
 
     result =
       with {:ok, _app} <- verify_first_party_client(client_id, client_secret),
-           {:ok, user} <- create_user(email, password) do
-        refresh = Accounts.create_refresh_token(user, scopes, client_id, :confidential)
-
+           {:ok, user} <- create_user(email, password),
+           {:ok, refresh} <-
+             first_party_refresh_token(user, scopes, client_id, client_secret) do
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
           user_id: user.id,
           email: user.email,
@@ -508,6 +508,17 @@ defmodule You.IAM.Server do
       {:ok, %App{}} -> {:error, :not_first_party}
       error -> error
     end
+  end
+
+  # An admin can delete the app, or change its slug, while the server checks a
+  # password. The write lock keeps the app as it is from this second client
+  # check to the insert, so no token names an app that is gone.
+  defp first_party_refresh_token(user, scopes, client_id, client_secret) do
+    Repo.transact(fn ->
+      with {:ok, _app} <- verify_first_party_client(client_id, client_secret) do
+        {:ok, Accounts.create_refresh_token(user, scopes, client_id, :confidential)}
+      end
+    end)
   end
 
   # Constant-time app secret check, shared with the OAuth HTTP endpoints.

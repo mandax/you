@@ -33,6 +33,11 @@ of them at once.
   opens at the origin of its callback URL; a native app gets no link. The host
   is a new condition for the other three URLs too. Correct the values before
   you upgrade.
+- **A new slug or a delete of an app now stops its refresh tokens** and its
+  unused authorization codes. They name the app by its slug, so a later app
+  with that slug could use them. Users of an app with a new slug sign in
+  again. `POST /oauth/token` already refused these tokens for the new slug; the
+  in-process refresh of `You.IAM.Server` accepted them.
 - **A build of main with native apps:** a native app's refresh token from
   the in-process exchange of such a build no longer refreshes with the
   `client_id` alone. Its users sign in again.

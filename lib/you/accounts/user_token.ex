@@ -267,10 +267,26 @@ defmodule You.Accounts.UserToken do
   `app_slug` in their metadata.
   """
   def app_tokens_query(user, app_slug) do
+    from t in app_tokens_query([app_slug]), where: t.user_id == ^user.id
+  end
+
+  @doc """
+  The refresh tokens and unused authorization codes of all users that name one
+  of the apps `app_slugs` in their metadata.
+  """
+  def app_tokens_query(app_slugs) when is_list(app_slugs) do
     from t in UserToken,
       where:
-        t.user_id == ^user.id and t.context in ["refresh", "oauth_code"] and
-          fragment("json_extract(?, '$.app')", t.meta) == ^app_slug
+        t.context in ["refresh", "oauth_code"] and
+          fragment("json_extract(?, '$.app')", t.meta) in ^app_slugs
+  end
+
+  @doc "The sessions of all users that name one of the apps `app_slugs` in their metadata."
+  def app_sessions_query(app_slugs) when is_list(app_slugs) do
+    from t in UserToken,
+      where:
+        t.context == "session" and
+          fragment("json_extract(?, '$.app')", t.meta) in ^app_slugs
   end
 
   @doc """

@@ -420,6 +420,9 @@ defmodule You.Admin do
   @doc """
   Updates an existing app's attributes.
 
+  A new slug stops the refresh tokens and the unused authorization codes of
+  the app: they name the app by its old slug. Its users sign in again.
+
   Returns `{:ok, app}` or `{:error, changeset}`.
   """
   def update_app(%App{} = app, attrs) do
@@ -579,10 +582,20 @@ defmodule You.Admin do
   end
 
   @doc """
-  Deletes a registered app. Returns `{:ok, app}` or `{:error, changeset}`.
+  Deletes a registered app, with the refresh tokens and the unused
+  authorization codes of its users. Returns `{:ok, app}` or
+  `{:error, changeset}`.
   """
   def delete_app(%App{} = app) do
-    result = Repo.delete(app)
+    {:ok, result} =
+      Repo.transaction(fn ->
+        slug = stored_slug(app)
+
+        with {:ok, deleted} <- Repo.delete(app) do
+          You.Accounts.delete_app_tokens([slug])
+          {:ok, deleted}
+        end
+      end)
 
     # Only on success, matching every other mutator here. A failed delete that
     # still emitted would put an app removal into the trail that never happened.
@@ -624,12 +637,33 @@ defmodule You.Admin do
   # the same loopback address between the check and the write. There is no
   # rollback: a refused changeset writes nothing, and an inner rollback in
   # the transaction of a bundle import would abort the whole import.
+  #
+  # A save that changes the slug also deletes the tokens of the old and of the
+  # new slug: no app gets a token that a user gave to another app.
   defp save_app(changeset, write) do
     {:ok, result} =
-      Repo.transaction(fn -> changeset |> validate_loopback_owner() |> write.() end)
+      Repo.transaction(fn ->
+        old_slug = stored_slug(changeset.data)
+
+        with {:ok, app} <- changeset |> validate_loopback_owner() |> write.() do
+          if Map.has_key?(changeset.changes, :slug), do: stop_slug_tokens(old_slug, app.slug)
+          {:ok, app}
+        end
+      end)
 
     result
   end
+
+  defp stop_slug_tokens(slug, slug), do: :ok
+  defp stop_slug_tokens(nil, new_slug), do: You.Accounts.delete_app_tokens([new_slug])
+
+  defp stop_slug_tokens(old_slug, new_slug),
+    do: You.Accounts.delete_app_tokens([old_slug, new_slug])
+
+  # From the row and not from the struct, which can be older than the last
+  # slug change.
+  defp stored_slug(%App{id: nil}), do: nil
+  defp stored_slug(%App{id: id}), do: Repo.one(from a in App, where: a.id == ^id, select: a.slug)
 
   # `app` can be stale: another admin can change it to web, with a new
   # secret, after the caller read it. The update then replaces that secret,
