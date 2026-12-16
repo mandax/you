@@ -3,7 +3,7 @@ defmodule You.AppSlugTokensTest do
   A refresh token and an authorization code name their app by its slug, so
   they must end when the slug leaves the app.
   """
-  use You.DataCase, async: true
+  use You.DataCase
 
   alias You.Accounts
   alias You.AccountsFixtures

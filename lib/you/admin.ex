@@ -646,15 +646,19 @@ defmodule You.Admin do
         old_slug = stored_slug(changeset.data)
 
         with {:ok, app} <- changeset |> validate_loopback_owner() |> write.() do
-          if Map.has_key?(changeset.changes, :slug) and app.slug != old_slug,
-            do: You.Accounts.delete_app_tokens(Enum.reject([old_slug, app.slug], &is_nil/1))
-
+          if Map.has_key?(changeset.changes, :slug), do: stop_slug_tokens(old_slug, app.slug)
           {:ok, app}
         end
       end)
 
     result
   end
+
+  defp stop_slug_tokens(slug, slug), do: :ok
+  defp stop_slug_tokens(nil, new_slug), do: You.Accounts.delete_app_tokens([new_slug])
+
+  defp stop_slug_tokens(old_slug, new_slug),
+    do: You.Accounts.delete_app_tokens([old_slug, new_slug])
 
   # From the row and not from the struct, which can be older than the last
   # slug change.
