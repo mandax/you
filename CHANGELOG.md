@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.6.2](https://github.com/mandax/you/compare/v0.6.1...v0.6.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* refuse an authorization code with no app ([#165](https://github.com/mandax/you/issues/165)) ([#195](https://github.com/mandax/you/issues/195)) ([575a6bd](https://github.com/mandax/you/commit/575a6bd21dab0db547a9dfc2378ec0b9934a7b47))
+
 ## [0.6.1](https://github.com/mandax/you/compare/v0.6.0...v0.6.1) (2026-12-16)
 
 
