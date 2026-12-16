@@ -262,8 +262,14 @@ defmodule You.Admin.App do
 
   A `native` app with no `launch_url` has no front door: its callback is a
   loopback port on the device of the user, so the answer is `nil`.
+
+  A stored `launch_url` that is not an http(s) URL counts as not set: the
+  answer becomes a link, and a row can be older than the validation.
   """
-  def launch_target(%{launch_url: url}) when is_binary(url) and url != "", do: url
+  def launch_target(%{launch_url: url} = app) when is_binary(url) do
+    if http_url?(url), do: url, else: launch_target(%{app | launch_url: nil})
+  end
+
   def launch_target(%__MODULE__{application_type: :native}), do: nil
   def launch_target(%{callback_url: cb}) when is_binary(cb), do: origin(cb)
   def launch_target(_app), do: "#"
@@ -385,6 +391,7 @@ defmodule You.Admin.App do
     |> validate_inclusion(:theme_mode, @theme_modes)
     |> validate_length(:headline, max: 200)
     |> validate_length(:subtitle, max: 200)
+    |> validate_change(:launch_url, &validate_http_url/2)
     |> validate_change(:logo_url, &validate_http_url/2)
     |> validate_change(:tos_url, &validate_http_url/2)
     |> validate_change(:privacy_url, &validate_http_url/2)
@@ -548,10 +555,12 @@ defmodule You.Admin.App do
   end
 
   defp validate_http_url(field, url) do
-    case URI.parse(url) do
-      %URI{scheme: scheme} when scheme in ["http", "https"] -> []
-      _ -> [{field, "must be an http(s) URL"}]
-    end
+    if http_url?(url), do: [], else: [{field, "must be an http(s) URL"}]
+  end
+
+  defp http_url?(url) do
+    uri = URI.parse(url)
+    uri.scheme in ["http", "https"] and uri.host not in [nil, ""]
   end
 
   # Unassigned users resolve to `default_role`, so a default outside

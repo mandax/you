@@ -275,6 +275,16 @@ defmodule You.DeviceAuthorizations do
   end
 
   @doc """
+  Deletes the requests that `user` approved for `app` and that the app did not
+  redeem yet. Called when the user revokes the access of the app.
+  """
+  def delete_approved(%User{id: user_id}, %App{id: app_id}) do
+    Repo.delete_all(
+      from r in DeviceAuthorization, where: r.user_id == ^user_id and r.app_id == ^app_id
+    )
+  end
+
+  @doc """
   Deletes the requests that expired more than one hour ago. Called from
   `You.Accounts.JtiCleanup`.
 

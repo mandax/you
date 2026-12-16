@@ -15,14 +15,17 @@
       You haven't connected any apps yet.
     </p>
 
-    <div :if={@apps != []} class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <div :if={@apps != []} class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       <div
         :for={app <- @apps}
-        class="group relative rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/50 hover:bg-muted/40"
+        class="group flex items-center gap-2 rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/50 hover:bg-muted/40"
       >
         <a
           href={launch_target(app)}
-          class={["flex items-center gap-3", !launch_target(app) && "cursor-default"]}
+          class={[
+            "flex min-w-0 flex-1 items-center gap-3",
+            !launch_target(app) && "cursor-default"
+          ]}
         >
           <span class="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-sm font-semibold text-primary">
             {initial(app.name)}
@@ -42,7 +45,7 @@
           href={~p"/users/dashboard/apps/#{app.id}"}
           method="delete"
           data-confirm={"Remove access to #{app.name}? You can re-authorise this app at any time."}
-          class="absolute right-3 top-3 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+          class="shrink-0 rounded-md p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:opacity-100"
           aria-label={"Remove access to #{app.name}"}
         >
           <span class="lucide-x size-4 block" />

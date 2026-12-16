@@ -211,11 +211,15 @@ defmodule You.IAM.Server do
   end
 
   def handle_call({:exchange_code, code, code_verifier}, _from, state) do
+    redeem = fn ->
+      Accounts.consume_auth_code(code, code_verifier, client_authenticated: true)
+    end
+
     result =
-      case Accounts.consume_auth_code(code, code_verifier, client_authenticated: true) do
+      case Accounts.redeem_grant(redeem, &issue_exchange_token/3) do
         # A code with no app would mint a refresh token with no app, which
         # no HTTP client can use. Each flow that mints a code names its app.
-        {:ok, _user, _scopes, nil} ->
+        {:ok, _user, _scopes, nil, _refresh} ->
           :telemetry.execute(
             [:you, :audit, :token, :exchange],
             %{},
@@ -224,27 +228,14 @@ defmodule You.IAM.Server do
 
           {:error, :no_app}
 
-        {:ok, user, scopes, app_slug} ->
-          scopes = scopes || ["email"]
-
+        {:ok, user, scopes, app_slug, refresh} ->
           :telemetry.execute(
             [:you, :audit, :token, :exchange],
             %{},
             %{user_id: user.id, scopes: scopes}
           )
 
-          {:ok,
-           token_bundle(
-             user,
-             scopes,
-             Accounts.create_refresh_token(
-               user,
-               scopes,
-               app_slug,
-               exchange_client_auth(app_slug)
-             ),
-             app_slug
-           )}
+          {:ok, token_bundle(user, scopes, refresh, app_slug)}
 
         {:error, reason} ->
           :telemetry.execute(
@@ -491,6 +482,12 @@ defmodule You.IAM.Server do
           {:error, reason}
       end
     end)
+  end
+
+  defp issue_exchange_token(_user, _scopes, nil), do: nil
+
+  defp issue_exchange_token(user, scopes, app_slug) do
+    Accounts.create_refresh_token(user, scopes, app_slug, exchange_client_auth(app_slug))
   end
 
   # The client_auth of a refresh token from the in-process exchange comes

@@ -556,6 +556,31 @@ defmodule You.Accounts do
     end
   end
 
+  @doc """
+  Redeems a grant and issues its tokens in one transaction.
+
+  `redeem` uses up the grant and returns `{:ok, user, scopes, app_slug}` or
+  `{:error, reason}`, as `consume_auth_code/3` and
+  `You.DeviceAuthorizations.poll/2` do. `issue` gets the user, the scopes and
+  the app slug, and inserts the refresh token.
+
+  Thus `revoke_app_access/2` finds either the unused grant or the new token.
+  No token of that grant can appear after the revoke. An error from `redeem`
+  does not roll back, so a code that failed its check stays used up.
+
+  Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`.
+  """
+  def redeem_grant(redeem, issue) when is_function(redeem, 0) and is_function(issue, 3) do
+    {:ok, result} =
+      Repo.transaction(fn ->
+        with {:ok, user, scopes, app_slug} <- redeem.() do
+          {:ok, user, scopes, app_slug, issue.(user, scopes, app_slug)}
+        end
+      end)
+
+    result
+  end
+
   defp code_issued_to(app_slug, opts) do
     case Keyword.fetch(opts, :client_id) do
       :error -> :ok
@@ -1101,6 +1126,7 @@ defmodule You.Accounts do
     :telemetry.execute([:you, :audit, :consent, :grant], %{}, %{
       user_id: user.id,
       app_id: app.id,
+      app_slug: app.slug,
       scopes: scopes
     })
 
@@ -1108,19 +1134,20 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Lists the distinct apps a user has an active (non-expired) consent for,
-  most-recently-granted first.
+  Lists the apps a user is connected to, most-recently-granted first.
+
+  An app stays in the list until the user revokes it. `expires_at` follows the
+  JWT lifetime of the app (1 hour by default), so it does not tell if the user
+  is still connected, and this list ignores it.
 
   Returns a list of `%You.Admin.App{}` structs.
   """
   def list_consented_apps(%User{id: user_id}) do
-    now = DateTime.utc_now()
-
     Repo.all(
       from c in Consent,
         join: a in You.Admin.App,
         on: c.app_id == a.id,
-        where: c.user_id == ^user_id and c.expires_at > ^now,
+        where: c.user_id == ^user_id,
         order_by: [desc: c.granted_at],
         select: a
     )
@@ -1129,16 +1156,52 @@ defmodule You.Accounts do
   @doc """
   Revokes all access the user granted to a given app.
 
-  Deletes the user's consent row(s) for the app. Scoped to the user;
-  other users' consents for the same app are untouched.
+  Deletes these records of the user for the app, in one transaction:
+
+  - the consent
+  - the refresh tokens
+  - the unused authorization codes
+  - the approved device requests
+
+  Other users and other apps keep theirs. The user stays signed in to You.
+
+  A JWT that the app already has stays valid until it expires: You keeps no
+  list of the JWTs that it issued.
+
+  Emits a `consent:revoke` audit event for each deleted consent.
 
   Returns `{count, nil}` where count is the number of consents deleted.
   """
-  def revoke_app_access(%User{id: user_id}, app_id) do
-    Repo.delete_all(
-      from c in Consent,
-        where: c.user_id == ^user_id and c.app_id == ^app_id
-    )
+  def revoke_app_access(%User{} = user, app_id) do
+    case Repo.get(You.Admin.App, app_id) do
+      nil -> {0, nil}
+      app -> delete_app_access(user, app)
+    end
+  end
+
+  defp delete_app_access(user, app) do
+    {:ok, {count, scopes}} =
+      Repo.transaction(fn ->
+        Repo.delete_all(UserToken.app_tokens_query(user, app.slug))
+        You.DeviceAuthorizations.delete_approved(user, app)
+
+        Repo.delete_all(
+          from c in Consent,
+            where: c.user_id == ^user.id and c.app_id == ^app.id,
+            select: c.scopes
+        )
+      end)
+
+    for granted <- scopes do
+      :telemetry.execute([:you, :audit, :consent, :revoke], %{}, %{
+        user_id: user.id,
+        app_id: app.id,
+        app_slug: app.slug,
+        scopes: granted
+      })
+    end
+
+    {count, nil}
   end
 
   @doc """

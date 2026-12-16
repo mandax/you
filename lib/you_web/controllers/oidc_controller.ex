@@ -115,8 +115,8 @@ defmodule YouWeb.OIDCController do
     with %{"device_code" => device_code} when is_binary(device_code) <- params,
          client_id when is_binary(client_id) <- device_client_id(conn, params),
          {:ok, app} <- OIDC.authenticate_public_client(client_id) do
-      device_code
-      |> DeviceAuthorizations.poll(app.slug)
+      fn -> DeviceAuthorizations.poll(device_code, app.slug) end
+      |> Accounts.redeem_grant(&OIDC.issue_token_response(&1, &2, &3, nil, &3, :public))
       |> device_token_response(conn)
     else
       {:error, :invalid_client} ->
@@ -355,16 +355,18 @@ defmodule YouWeb.OIDCController do
   defp exchange_auth_code(conn, code, verifier, client_id, authenticated?) do
     # The client check comes before the code is used up, so a wrong
     # client_id never spends the code of another app.
-    case Accounts.consume_auth_code(code, verifier,
-           client_authenticated: authenticated?,
-           client_id: client_id
-         ) do
-      {:ok, user, scopes, app_slug} ->
-        client_auth = OIDC.exchange_client_auth(authenticated?)
+    redeem = fn ->
+      Accounts.consume_auth_code(code, verifier,
+        client_authenticated: authenticated?,
+        client_id: client_id
+      )
+    end
 
-        response =
-          OIDC.issue_token_response(user, scopes, client_id, nil, app_slug, client_auth)
+    client_auth = OIDC.exchange_client_auth(authenticated?)
+    issue = &OIDC.issue_token_response(&1, &2, client_id, nil, &3, client_auth)
 
+    case Accounts.redeem_grant(redeem, issue) do
+      {:ok, user, scopes, _app_slug, response} ->
         :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
           user_id: user.id,
           scopes: scopes
@@ -414,9 +416,7 @@ defmodule YouWeb.OIDCController do
     end
   end
 
-  defp device_token_response({:ok, user, scopes, app_slug}, conn) do
-    response = OIDC.issue_token_response(user, scopes, app_slug, nil, app_slug, :public)
-
+  defp device_token_response({:ok, user, scopes, _app_slug, response}, conn) do
     :telemetry.execute([:you, :audit, :token, :exchange], %{}, %{
       user_id: user.id,
       scopes: scopes,

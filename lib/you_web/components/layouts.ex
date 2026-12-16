@@ -170,7 +170,7 @@ defmodule YouWeb.Layouts do
       <!-- Slim top bar -->
       <header class="h-12 shrink-0 border-b border-border bg-background/80 backdrop-blur-md flex items-center">
         <!-- Logo -->
-        <div class="w-56 shrink-0 px-5 border-r border-border h-full flex items-center">
+        <div class="sm:w-56 shrink-0 px-5 border-r border-border h-full flex items-center">
           <img
             :if={@panel_app && @panel_app.logo_url}
             src={@panel_app.logo_url}
@@ -196,10 +196,10 @@ defmodule YouWeb.Layouts do
       </header>
       
     <!-- Body: optional side panel + content -->
-      <div class="flex flex-1 min-h-0">
+      <div class="flex flex-1 min-h-0 flex-col sm:flex-row">
         <aside
           :if={@side_panel != []}
-          class="w-56 shrink-0 border-r border-border bg-sidebar p-4 flex flex-col gap-3 text-sm"
+          class="shrink-0 border-b sm:w-56 sm:border-b-0 sm:border-r border-border bg-sidebar p-4 flex flex-col gap-3 text-sm"
         >
           {render_slot(@side_panel)}
         </aside>

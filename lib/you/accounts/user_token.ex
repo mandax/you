@@ -263,6 +263,17 @@ defmodule You.Accounts.UserToken do
   end
 
   @doc """
+  The refresh tokens and unused authorization codes of `user` that name the app
+  `app_slug` in their metadata.
+  """
+  def app_tokens_query(user, app_slug) do
+    from t in UserToken,
+      where:
+        t.user_id == ^user.id and t.context in ["refresh", "oauth_code"] and
+          fragment("json_extract(?, '$.app')", t.meta) == ^app_slug
+  end
+
+  @doc """
   Verifies an auth code and returns the underlying lookup query.
 
   The query returns the token with its associated user, valid only within

@@ -26,6 +26,13 @@ of them at once.
   now also send its `client_id` (RFC 6749 section 4.1.3). A request with a
   verifier and no `client_id` gets `400 invalid_request`, and the code
   stays unused. Add `client_id` to the exchange request before you upgrade.
+- **The `launch_url` of an app must be an http(s) URL with a host**, the same
+  as its `logo_url`, `tos_url` and `privacy_url`. You refuses another value in
+  the console and the API. A bundle import and a first boot with such a
+  `SINGLE_APP_LAUNCH_URL` do not create the app. An app that already has one
+  opens at the origin of its callback URL; a native app gets no link. The host
+  is a new condition for the other three URLs too. Correct the values before
+  you upgrade.
 - **A build of main with native apps:** a native app's refresh token from
   the in-process exchange of such a build no longer refreshes with the
   `client_id` alone. Its users sign in again.
@@ -132,6 +139,22 @@ of them at once.
 
 ### Fixed
 
+- **The account hub keeps a connected app until the user revokes it.** The
+  hub hid each app when its consent passed `expires_at`, which is the JWT
+  lifetime of the app (1 hour by default). The user then had to sign in to
+  the app again to see its card. Hidden cards come back after the upgrade.
+  No migration.
+- The button that removes an app from the account hub is now visible on a
+  touch screen and on keyboard focus, not only on mouse hover. It no longer
+  covers the arrow of the card. On a narrow screen, the account navigation is
+  now above the page, so the cards fit the screen.
+- **The remove button of the account hub now stops the access of the app.**
+  It deleted only the consent, so the app could still refresh its tokens. It
+  now also deletes the refresh tokens, the unused authorization codes and the
+  approved device requests of that user for that app. A JWT that the app
+  already has stays valid until it expires (1 hour by default).
+- A revoked consent now sends the `consent:revoke` event, which the webhook
+  documentation promised. `consent:grant` now carries `app_slug`.
 - The token endpoint bound the first refresh token of a code exchange to no
   app. A refreshed token then lost the per-app role, and another client
   could redeem it.
