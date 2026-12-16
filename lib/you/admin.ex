@@ -577,10 +577,12 @@ defmodule You.Admin do
   end
 
   @doc """
-  Counts the rows that cascade-delete along with the app: consents and role
-  assignments. Surfaced in the delete confirmation so an admin sees the
-  blast radius before confirming, since both tables `on_delete: :delete_all`
-  silently.
+  Counts the consents and the role assignments that go away with the app, for
+  the delete confirmation.
+
+  It does not count the other rows that go away with the app: the refresh
+  tokens, the unused authorization codes, the device authorizations and the
+  invitations.
   """
   def deletion_impact(%App{} = app) do
     %{
@@ -597,6 +599,7 @@ defmodule You.Admin do
   def delete_app(%App{} = app) do
     {:ok, result} =
       Repo.transaction(fn ->
+        You.Accounts.delete_app_tokens(app.id, stored_slug(app))
         You.Accounts.detach_app_sessions(app)
         Repo.delete(app)
       end)
@@ -650,8 +653,10 @@ defmodule You.Admin do
         old_slug = stored_slug(changeset.data)
 
         with {:ok, app} <- changeset |> validate_loopback_owner() |> write.() do
-          if Map.has_key?(changeset.changes, :slug) and old_slug not in [nil, app.slug],
-            do: You.Accounts.delete_app_tokens(app)
+          if Map.has_key?(changeset.changes, :slug) and old_slug not in [nil, app.slug] do
+            You.Accounts.delete_app_tokens(app.id, old_slug)
+            You.Accounts.relabel_app_sessions(app)
+          end
 
           {:ok, app}
         end

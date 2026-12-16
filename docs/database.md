@@ -26,7 +26,7 @@ erDiagram
         binary token "not null, 32 bytes"
         string context "not null: session|login|oauth_code|refresh|change:*|jti_revoked"
         string sent_to "nullable: email for email-context tokens"
-        string meta "nullable: JSON (scopes, code_challenge, client_auth, app_type)"
+        string meta "nullable: JSON (scopes, app, code_challenge, client_auth, app_type)"
         utc_datetime authenticated_at "nullable"
         utc_datetime inserted_at
     }
@@ -148,23 +148,33 @@ the JTI is SHA-256 hashed and inserted with `context: "jti_revoked"`.
 
 - `oauth_code` and `refresh`: the app that You issued the token for. The
   `roles` scope uses it to find the role of the user in that app
-  (`app_user_roles`). A refresh token with no app is from an old version. Only
-  the in-process refresh of `You.SDK` accepts it.
+  (`app_user_roles`).
 - `session`: the app whose login flow created the session. It is only a label.
+
+A refresh token with no app is from an old version. Only the in-process refresh
+of `You.SDK` refreshes it, and only a client with its secret revokes it.
 
 A slug change deletes the codes and the refresh tokens of the app. An app
 delete does the same, and the sessions stay with no app. The foreign key is
-`delete_all`, so a deleted app never leaves a token with no app.
+`delete_all`, so a deleted app never leaves a refresh token or a code with no
+app.
 
 ## Token `meta`
 
 `oauth_code` and `refresh` tokens carry a JSON `meta` blob:
 
 - `scopes`: the granted scopes
+- `app`: the slug of the app, also in a `session`. You writes it only for
+  version 0.6.0 and earlier, which can run on the same database during a deploy.
+  This version takes the app from `app_id`. A later release removes the slug.
 - `code_challenge` (oauth_code only): PKCE challenge verified at exchange.
 - `client_auth` (refresh only): how the client authenticated at the exchange,
   `confidential` or `public`.
 - `app_type` (refresh only): the type of the app at a public exchange.
+
+A refresh token or a code with an `app` in `meta` and no `app_id` comes from such
+an earlier version, after the migration. You refuses it, and the user signs in
+again. Its own client can still revoke it.
 
 ## Notes
 
