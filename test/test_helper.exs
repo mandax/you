@@ -1,14 +1,18 @@
-# Load every module before the first test. Async tests start while ExUnit
-# still compiles the other test files, and the type checker of that compiler
-# keeps the code server busy. A module that loads for the first time inside a
-# test then waits on the code server, while the test holds the SQLite write
-# lock that `You.DataCase.setup_sandbox/1` takes. The other tests wait for
-# that lock until `busy_timeout` and fail with "Database busy".
-for {app, _description, _version} <- Application.loaded_applications(),
-    modules = Application.spec(app, :modules),
-    do: :code.ensure_modules_loaded(modules)
-
 ExUnit.start()
+
+# These processes use the database after the application starts. Wait for them:
+# the sandbox mode below takes the connection away from them.
+for {id, pid, _type, _modules} <- Supervisor.which_children(You.Supervisor),
+    id in [You.Settings.EnvSeed, You.Mode.Provisioner, You.IdentityProviders.Seeder] and
+      is_pid(pid) do
+  ref = Process.monitor(pid)
+
+  receive do
+    {:DOWN, ^ref, :process, ^pid, _reason} -> :ok
+  end
+end
+
+Enum.each([You.Audit.Streamer, You.Webhooks.Dispatcher], &:sys.get_state/1)
 Ecto.Adapters.SQL.Sandbox.mode(You.Repo, :manual)
 
 # Delete the test database file of this run (and of this partition) after the

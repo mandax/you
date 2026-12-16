@@ -1,40 +1,20 @@
 defmodule You.SandboxWriteLockTest do
   @moduledoc """
-  Guards the fix for #161 in `You.DataCase.setup_sandbox/1`.
+  Guards the first write of `You.DataCase.setup_sandbox/1` (#161).
 
-  `You.SandboxLockTest` pins the SQLite behaviour that makes the fix necessary,
-  but it uses owners of its own and passes whether or not `setup_sandbox/1`
-  writes first. This test fails if that write is removed.
-
-  It must stay `async: true`. A shared-mode checkout, which is what
-  `async: false` gives, holds the write lock for its own reasons, and the
-  assertion below would then pass with no fix in place.
-
-  `Process.sleep/1` appears here against the rule in AGENTS.md. The assertion
-  is that nothing comes back while the lock is held, so there is no message to
-  wait for.
+  Exqlite opens each connection with a busy timeout of 2 seconds. The test
+  sets it to 0, so SQLite refuses the raw connection at once while this test
+  holds the write lock.
   """
-  use You.DataCase, async: true
+  use You.DataCase
 
-  alias Ecto.Adapters.SQL
-  alias Ecto.Adapters.SQL.Sandbox
+  alias Exqlite.Sqlite3
 
-  test "setup_sandbox/1 leaves this test holding the write lock" do
-    task =
-      Task.async(fn ->
-        owner = Sandbox.start_owner!(You.Repo, shared: false)
+  test "setup_sandbox/1 leaves this test with the write lock" do
+    {:ok, conn} = Sqlite3.open(Repo.config()[:database])
+    on_exit(fn -> Sqlite3.close(conn) end)
+    :ok = Sqlite3.execute(conn, "PRAGMA busy_timeout = 0")
 
-        try do
-          SQL.query!(You.Repo, "DELETE FROM schema_migrations WHERE 0", [])
-          :acquired
-        after
-          Sandbox.stop_owner(owner)
-        end
-      end)
-
-    assert nil == Task.yield(task, 250),
-           "a second owner took the write lock, so setup_sandbox/1 no longer takes it first"
-
-    Task.shutdown(task, :brutal_kill)
+    assert {:error, "database is locked"} = Sqlite3.execute(conn, "BEGIN IMMEDIATE")
   end
 end

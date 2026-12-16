@@ -7,7 +7,7 @@ defmodule You.IdentityProviders.LoginFlowTest do
   cases an HTTP test can't cheaply set up (a genuinely expired row).
   """
 
-  use You.DataCase, async: true
+  use You.DataCase
 
   alias You.IdentityProviders
   alias You.IdentityProviders.LoginFlow
@@ -54,14 +54,9 @@ defmodule You.IdentityProviders.LoginFlowTest do
     test "consuming the same flow concurrently: exactly one succeeds, the loser gets a clean refusal" do
       {state, nonce} = IdentityProviders.start_login_flow("google", @ctx)
 
-      parent_pid = self()
-
       tasks =
         for _ <- 1..2 do
-          Task.async(fn ->
-            Ecto.Adapters.SQL.Sandbox.allow(Repo, parent_pid, self())
-            IdentityProviders.consume_login_flow("google", state, nonce)
-          end)
+          Task.async(fn -> IdentityProviders.consume_login_flow("google", state, nonce) end)
         end
 
       results = Task.await_many(tasks)
@@ -72,7 +67,7 @@ defmodule You.IdentityProviders.LoginFlowTest do
       # clean `:state_mismatch` refusal an ordinary replay gets — not a
       # crash from the two-step find-then-delete racing itself.
       #
-      # `Sandbox.allow/3` puts both tasks on the same pooled connection, so
+      # The shared sandbox puts both tasks on the same pooled connection, so
       # this pins the code *shape* — one atomic statement, no read-then-write
       # gap for two callers to land in — rather than proving atomicity at the
       # database/connection-pool level, which would need two genuinely

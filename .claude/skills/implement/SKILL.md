@@ -76,7 +76,7 @@ seam. Do the phases of the plan in order.
 - Run the compiler often.
 - Run only the test files that you touch during the work.
 - Keep the tests few and fast: one test for each behaviour, no duplicate
-  path. Use `async: true` unless the test changes global state (see the
+  path. Use `async: true` only for a test with no database (see the
   async rule in `.claude/skills/code-review/standards.md`).
 - A test must fail on the bug that it names. Check it: break the code, see
   the test fail, restore the code.

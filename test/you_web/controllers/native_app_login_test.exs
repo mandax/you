@@ -3,7 +3,7 @@ defmodule YouWeb.NativeAppLoginTest do
   The login of a native app (RFC 8252): the code goes back to the loopback
   port that the app asked for, and only with a PKCE challenge.
   """
-  use YouWeb.ConnCase, async: true
+  use YouWeb.ConnCase
 
   import Swoosh.TestAssertions
 

@@ -32,13 +32,13 @@ overrides the smell baseline.
     unless the PR names it and gives a hard reason.
   - Tests stay few and fast: one test for each behaviour, no test that
     repeats a path, no test of a library or of an implementation detail.
-    `async: true` is the default, also for a test that writes: each async
-    test takes the SQLite write lock up front (`You.DataCase.setup_sandbox/1`,
-    #161). Use `async: false` only when the test changes global state
-    (`Application.put_env/3`, a named process, the webhook dispatcher) or
-    needs shared sandbox mode for a process that it does not own. Do not
-    change the `async` flag of a test whose `@moduledoc` gives its reason
-    (for example `test/you/sandbox_write_lock_test.exs`). A test that cannot fail on the bug that it names (for example
+    A test that uses the database never sets `async: true`: SQLite has one
+    writer (#161), and `You.DataCase` refuses it. `mix test.partitions` gives
+    the parallel work, with one database for each partition. `async: true`
+    is the default for a test with no database, unless it changes global
+    state (`Application.put_env/3`, a named process). Do not change the
+    `async` flag of a test whose `@moduledoc` gives its reason.
+    A test that cannot fail on the bug that it names (for example
     two identical requests that assert two outcomes) is a `hard` finding.
   - A test stub server binds port 0 through `You.StubServer.start!/1`. A
     fixed port is a `hard` finding.

@@ -47,8 +47,12 @@ surface hidden.
 ## Tests
 
 ```bash
-mix test
+mix test             # one process, one database
+mix test.partitions  # four processes, one database each, as CI does
 ```
+
+`mix precommit` uses `mix test.partitions`. `mix test --failed` works only after
+`mix test`: the partitions overwrite the list of failed tests of each other.
 
 ## Auth flow
 

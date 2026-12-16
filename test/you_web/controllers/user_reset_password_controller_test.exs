@@ -1,5 +1,5 @@
 defmodule YouWeb.UserResetPasswordControllerTest do
-  use YouWeb.ConnCase, async: true
+  use YouWeb.ConnCase
 
   import Ecto.Query
   import Swoosh.TestAssertions

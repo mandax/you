@@ -1,5 +1,5 @@
 defmodule You.DeviceAuthorizationsTest do
-  use You.DataCase, async: true
+  use You.DataCase
 
   import Ecto.Query
 

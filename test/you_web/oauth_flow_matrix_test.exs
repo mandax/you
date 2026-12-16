@@ -16,7 +16,7 @@ defmodule YouWeb.OAuthFlowMatrixTest do
   An email link opens in the same browser, or in a new one ("cross"), where
   only the link carries the flow.
   """
-  use YouWeb.ConnCase, async: true
+  use YouWeb.ConnCase
 
   import Swoosh.TestAssertions
 
