@@ -10,6 +10,17 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.6.0](https://github.com/mandax/you/compare/v0.5.0...v0.6.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* A config bundle with an identity provider, a webhook endpoint or an email template that is not valid no longer imports in part. The preview and the import name the item and change nothing. Run the preview of each stored bundle before you rely on it.
+
+### Bug Fixes
+
+* refuse a bundle import that contains an item that is not valid ([#133](https://github.com/mandax/you/issues/133)) ([186bc03](https://github.com/mandax/you/commit/186bc0345249d8da2dd1db7b0d459d00e88f23ee))
+
 ## 0.5.0 — Native apps, device login, and tokens bound to their app
 
 ### Requires your attention
