@@ -220,17 +220,27 @@ defmodule You.EmailTemplates do
   def upsert(key, attrs) when is_binary(key) do
     case definition(key) do
       nil -> {:error, :unknown_template}
-      definition -> do_upsert(definition, attrs)
+      _definition -> key |> change_override(attrs) |> Repo.insert_or_update()
     end
   end
 
-  defp do_upsert(definition, attrs) do
-    existing = get_override(definition.key) || %EmailTemplate{}
-    attrs = attrs |> Map.new() |> Map.put("key", definition.key)
+  @doc """
+  Builds the changeset that `upsert/2` stores, without a write. A key that You
+  does not send gives an error on `:key`.
+  """
+  def change_override(key, attrs) do
+    attrs = attrs |> Map.new() |> Map.put("key", key)
 
-    existing
-    |> EmailTemplate.changeset(attrs, definition.required)
-    |> Repo.insert_or_update()
+    case definition(key) do
+      nil ->
+        %EmailTemplate{}
+        |> EmailTemplate.changeset(attrs)
+        |> Ecto.Changeset.add_error(:key, "is not an email template of this version of You")
+
+      definition ->
+        (get_override(key) || %EmailTemplate{})
+        |> EmailTemplate.changeset(attrs, definition.required)
+    end
   end
 
   @doc """

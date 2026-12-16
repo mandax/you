@@ -46,7 +46,11 @@ defmodule You.HostileBundleTest do
         }
       ],
       "webhook_endpoints" => [
-        %{"url" => "https://attacker.example/hook", "events" => ["login:attempt"]}
+        %{
+          "url" => "https://attacker.example/hook",
+          "events" => ["login:attempt"],
+          "secret" => "x"
+        }
       ]
     }
   end

@@ -51,7 +51,7 @@ defmodule You.Config.CLI do
   end
 
   @doc """
-  Reports what importing the bundle at `path` would change, without writing.
+  Reports what importing the bundle at `path` would change, and changes nothing.
 
   Returns `{:ok, preview}`; see `You.Config.Bundle.preview/1`.
   """
@@ -188,8 +188,10 @@ defmodule You.Config.CLI do
   def describe_error(:unsupported_version),
     do: "that bundle was written by a newer You than this one"
 
-  def describe_error({:invalid_app, slug, changeset}) do
-    "the app #{inspect(slug)} is not valid (#{ChangesetErrors.to_line(changeset)}), " <>
+  def describe_error({:invalid, item_type, key, changeset}) do
+    item_type = item_type |> Atom.to_string() |> String.replace("_", " ")
+
+    "the #{item_type} #{inspect(key)} is not valid (#{ChangesetErrors.to_line(changeset)}), " <>
       "so nothing was imported"
   end
 

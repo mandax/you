@@ -144,6 +144,23 @@ defmodule YouWeb.API.V1.ConfigControllerTest do
              } = json_response(conn, 422)
     end
 
+    test "names the provider that is not valid", %{conn: conn} do
+      provider = %{"slug" => "idp", "kind" => "oidc"}
+      payload = %{"version" => 1, "identity_providers" => [provider]}
+
+      conn =
+        post(conn, ~p"/api/v1/config/bundle/import", %{
+          "password" => @password,
+          "bundle" => You.Config.Vault.seal(payload, @password)
+        })
+
+      assert json_response(conn, 422) == %{
+               "error" => "invalid_identity_provider",
+               "identity_provider" => "idp",
+               "details" => %{"display_name" => ["can't be blank"]}
+             }
+    end
+
     test "refuses to carry instance identity in, as the console does", %{conn: conn} do
       Settings.set(:api_token, "test-api-token")
       bundle = export!(conn)

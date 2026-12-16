@@ -13,7 +13,7 @@ defmodule You.Webhooks.Endpoint do
 
   schema "webhook_endpoints" do
     field :url, :string
-    field :secret, :string
+    field :secret, :string, redact: true
     field :events, {:array, :string}
     field :enabled, :boolean, default: true
 
@@ -23,7 +23,7 @@ defmodule You.Webhooks.Endpoint do
   def changeset(endpoint, attrs) do
     endpoint
     |> cast(attrs, [:url, :secret, :events, :enabled])
-    |> validate_required([:url, :secret, :events])
+    |> validate_required([:url, :secret, :events, :enabled])
     |> validate_url()
     |> validate_events()
   end

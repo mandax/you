@@ -40,8 +40,8 @@ defmodule YouWeb.API.V1.ConfigController do
   def export(conn, _params), do: error(conn, :unprocessable_entity, "password_required")
 
   @doc """
-  POST /api/v1/config/bundle/preview — reports what an import would change,
-  without writing anything.
+  POST /api/v1/config/bundle/preview — reports what an import would change, and
+  changes nothing.
 
   Body: `{"password": "…", "bundle": "<envelope>"}`.
   """
@@ -79,10 +79,14 @@ defmodule YouWeb.API.V1.ConfigController do
 
   defp bundle_error(conn, :wrong_password), do: error(conn, :unauthorized, "wrong_password")
 
-  defp bundle_error(conn, {:invalid_app, slug, changeset}) do
+  defp bundle_error(conn, {:invalid, item_type, key, changeset}) do
     conn
     |> put_status(:unprocessable_entity)
-    |> json(%{error: "invalid_app", app: slug, details: ChangesetErrors.to_map(changeset)})
+    |> json(%{
+      :error => "invalid_#{item_type}",
+      :details => ChangesetErrors.to_map(changeset),
+      item_type => key
+    })
   end
 
   defp bundle_error(conn, reason) when is_atom(reason),

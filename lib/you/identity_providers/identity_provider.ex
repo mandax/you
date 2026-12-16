@@ -20,7 +20,7 @@ defmodule You.IdentityProviders.IdentityProvider do
     field :display_name, :string
     field :kind, :string
     field :client_id, :string
-    field :client_secret, :binary
+    field :client_secret, :binary, redact: true
     field :issuer, :string
     field :authorize_url, :string
     field :token_url, :string
@@ -32,6 +32,9 @@ defmodule You.IdentityProviders.IdentityProvider do
 
     timestamps()
   end
+
+  # An integer of 64 bits, which is the limit of SQLite.
+  @max_sort_order 9_223_372_036_854_775_807
 
   @doc """
   Builds a changeset for creating or updating a provider.
@@ -52,7 +55,11 @@ defmodule You.IdentityProviders.IdentityProvider do
       :enabled,
       :sort_order
     ])
-    |> validate_required([:slug, :display_name, :kind])
+    |> validate_required([:slug, :display_name, :kind, :enabled, :sort_order])
+    |> validate_number(:sort_order,
+      greater_than_or_equal_to: -@max_sort_order,
+      less_than_or_equal_to: @max_sort_order
+    )
     |> unique_constraint(:slug)
     |> put_encrypted_secret(attrs)
   end
@@ -61,6 +68,9 @@ defmodule You.IdentityProviders.IdentityProvider do
     case fetch_secret(attrs) do
       {:ok, secret} when is_binary(secret) and secret != "" ->
         put_change(changeset, :client_secret, Crypto.encrypt(secret))
+
+      {:ok, secret} when secret not in [nil, ""] ->
+        add_error(changeset, :client_secret, "is invalid")
 
       _ ->
         changeset

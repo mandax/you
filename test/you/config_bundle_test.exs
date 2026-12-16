@@ -618,8 +618,8 @@ defmodule You.ConfigBundleTest do
         }
 
         slug = bad["slug"]
-        assert {:error, {:invalid_app, ^slug, %Ecto.Changeset{}}} = Bundle.preview(payload)
-        assert {:error, {:invalid_app, ^slug, %Ecto.Changeset{}}} = Bundle.import(payload)
+        assert {:error, {:invalid, :app, ^slug, %Ecto.Changeset{}}} = Bundle.preview(payload)
+        assert {:error, {:invalid, :app, ^slug, %Ecto.Changeset{}}} = Bundle.import(payload)
       end
 
       assert Admin.get_app_by_slug("good") == nil
@@ -629,9 +629,9 @@ defmodule You.ConfigBundleTest do
     test "refuses a null first_party, which the table does not accept" do
       payload = %{"version" => 1, "apps" => [Map.put(@valid_app, "first_party", nil)]}
 
-      assert {:error, {:invalid_app, "good", changeset}} = Bundle.preview(payload)
+      assert {:error, {:invalid, :app, "good", changeset}} = Bundle.preview(payload)
       assert %{first_party: ["can't be blank"]} = errors_on(changeset)
-      assert {:error, {:invalid_app, "good", _changeset}} = Bundle.import(payload)
+      assert {:error, {:invalid, :app, "good", _changeset}} = Bundle.import(payload)
     end
 
     test "sends the audit event of an app only when the import commits" do
@@ -650,7 +650,7 @@ defmodule You.ConfigBundleTest do
       renamed = %{@valid_app | "name" => "Renamed"}
       copy = %{@valid_app | "slug" => "copy"}
 
-      assert {:error, {:invalid_app, "copy", _changeset}} =
+      assert {:error, {:invalid, :app, "copy", _changeset}} =
                Bundle.import(%{"version" => 1, "apps" => [renamed, copy]})
 
       refute_received {:audit, _meta}
@@ -665,12 +665,147 @@ defmodule You.ConfigBundleTest do
         "apps" => [@valid_app, %{@valid_app | "slug" => "copy"}]
       }
 
-      assert {:error, {:invalid_app, "copy", changeset} = reason} = Bundle.import(payload)
+      assert {:error, {:invalid, :app, "copy", _changeset}} = Bundle.preview(payload)
+      assert {:error, {:invalid, :app, "copy", changeset} = reason} = Bundle.import(payload)
       assert changeset.errors[:callback_url]
       assert Admin.get_app_by_slug("good") == nil
 
       assert You.Config.CLI.describe_error(reason) ==
                "the app \"copy\" is not valid (callback_url is already registered to another app), so nothing was imported"
+    end
+  end
+
+  describe "a provider, a webhook endpoint or an email template that is not valid" do
+    @provider %{"slug" => "idp", "display_name" => "IdP", "kind" => "oidc"}
+    @endpoint %{
+      "url" => "https://hooks.example.com/new",
+      "events" => ["login:attempt"],
+      "secret" => "s3cret-value"
+    }
+    @template %{"key" => "magic_link", "subject" => "Hi", "body" => "{{url}}"}
+
+    @valid_payload %{
+      "version" => 1,
+      "identity_providers" => [@provider],
+      "webhook_endpoints" => [@endpoint],
+      "email_templates" => [@template]
+    }
+
+    test "refuses the full bundle, in the preview and in the import" do
+      for {section, list, bad, field} <- [
+            {:identity_provider, "identity_providers", %{@provider | "kind" => ""}, :kind},
+            {:identity_provider, "identity_providers", Map.delete(@provider, "slug"), :slug},
+            {:identity_provider, "identity_providers",
+             Map.put(@provider, "client_secret", 12_345), :client_secret},
+            {:identity_provider, "identity_providers",
+             Map.put(@provider, "sort_order", 100_000_000_000_000_000_000), :sort_order},
+            {:webhook_endpoint, "webhook_endpoints", %{@endpoint | "events" => ["no:event"]},
+             :events},
+            {:email_template, "email_templates", %{@template | "body" => "no link"}, :body},
+            {:email_template, "email_templates", %{@template | "key" => "newsletter"}, :key}
+          ] do
+        payload = Map.update!(@valid_payload, list, &(&1 ++ [bad]))
+        key = bad["slug"] || bad["url"] || bad["key"]
+
+        for result <- [Bundle.preview(payload), Bundle.import(payload)] do
+          assert {:error, {:invalid, ^section, ^key, changeset}} = result
+          assert changeset.errors[field]
+        end
+      end
+
+      assert IdentityProviders.list_providers() == []
+      assert You.Webhooks.list_endpoints() == []
+      assert You.EmailTemplates.overrides() == %{}
+
+      assert {:ok, %{identity_providers: 1, webhook_endpoints: 1, email_templates: 1}} =
+               Bundle.import(@valid_payload)
+    end
+
+    test "refuses a null that the table or the changeset cannot hold" do
+      {:ok, _summary} = Bundle.import(@valid_payload)
+
+      for {list, item, field} <- [
+            {"identity_providers", @provider, "enabled"},
+            {"identity_providers", @provider, "sort_order"},
+            {"webhook_endpoints", @endpoint, "enabled"},
+            {"email_templates", @template, "subject"}
+          ] do
+        payload = %{"version" => 1, list => [Map.put(item, field, nil)]}
+
+        assert {:error, {:invalid, _section, _key, changeset}} = Bundle.import(payload)
+        assert errors_on(changeset) == %{String.to_existing_atom(field) => ["can't be blank"]}
+      end
+    end
+
+    test "keeps two webhook endpoints that have the same url" do
+      login = %{@endpoint | "secret" => "one"}
+      grant = %{@endpoint | "secret" => "two", "events" => ["consent:grant"]}
+      payload = %{"version" => 1, "webhook_endpoints" => [login, grant]}
+
+      assert {:ok, %{webhook_endpoints: 2}} = Bundle.import(payload)
+
+      assert ["one", "two"] =
+               You.Webhooks.list_endpoints() |> Enum.map(& &1.secret) |> Enum.sort()
+
+      assert {:ok, %{webhook_endpoints: [%{action: :unchanged}, %{action: :unchanged}]}} =
+               Bundle.preview(Bundle.export())
+
+      only_grant = %{payload | "webhook_endpoints" => [grant]}
+      assert {:ok, %{webhook_endpoints: 1}} = Bundle.import(only_grant)
+
+      assert [{"one", ["login:attempt"]}, {"two", ["consent:grant"]}] =
+               You.Webhooks.list_endpoints() |> Enum.map(&{&1.secret, &1.events}) |> Enum.sort()
+
+      rotated = %{payload | "webhook_endpoints" => [%{login | "secret" => "new"}, grant]}
+      assert {:ok, %{webhook_endpoints: 2}} = Bundle.import(rotated)
+
+      assert [{"new", ["login:attempt"]}, {"two", ["consent:grant"]}] =
+               You.Webhooks.list_endpoints() |> Enum.map(&{&1.secret, &1.events}) |> Enum.sort()
+    end
+
+    test "the preview shows the values that the import stores" do
+      {:ok, _app, _secret} = Admin.create_app(@valid_app)
+
+      payload = %{
+        "version" => 1,
+        "apps" => [
+          %{"slug" => "good", "first_party" => "1"},
+          %{
+            "slug" => "cli",
+            "name" => "CLI",
+            "callback_url" => "http://127.0.0.1:8080/cb",
+            "application_type" => "native"
+          },
+          %{
+            "slug" => "blank",
+            "name" => "Blank",
+            "callback_url" => "https://blank.example.com/cb",
+            "application_type" => " "
+          }
+        ],
+        "identity_providers" => [Map.put(@provider, "enabled", "1")]
+      }
+
+      assert {:ok, %{apps: [app, cli, blank], identity_providers: [provider]}} =
+               Bundle.preview(payload)
+
+      assert %{first_party: true, privileged?: true} = app
+      assert %{callback_url: "http://127.0.0.1/cb", creates_secret: false} = cli
+      assert %{creates_secret: true, privileged?: true} = blank
+      assert %{enabled: true, privileged?: true} = provider
+      assert Admin.get_app_by_slug("good").first_party == false
+    end
+
+    test "the error names the section, the item and the reason, and shows no secret" do
+      payload = %{"version" => 1, "webhook_endpoints" => [%{@endpoint | "events" => "none"}]}
+
+      assert {:error, reason} = Bundle.import(payload)
+
+      assert You.Config.CLI.describe_error(reason) ==
+               "the webhook endpoint \"https://hooks.example.com/new\" is not valid " <>
+                 "(events is invalid), so nothing was imported"
+
+      refute inspect(reason) =~ "s3cret-value"
     end
   end
 

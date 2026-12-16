@@ -3151,7 +3151,7 @@ defmodule YouWeb.ConsoleLive do
   defp import_error_copy(:malformed), do: "not a bundle"
   defp import_error_copy(:unsupported_version), do: "exported by a newer version of You"
 
-  defp import_error_copy({:invalid_app, _slug, _changeset} = reason),
+  defp import_error_copy({:invalid, _item_type, _key, _changeset} = reason),
     do: You.Config.CLI.describe_error(reason)
 
   defp privileged_row?(privileged?, changed?), do: privileged? and changed?
