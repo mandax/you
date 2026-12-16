@@ -447,7 +447,7 @@ defmodule You.ConfigBundleTest do
       assert Admin.get_app_by_slug("stay-cli").application_type == :native
     end
 
-    test "creates_secret only for a new app whose type resolves to web" do
+    test "an empty application_type is a new web app, which gets a secret" do
       payload = %{
         "version" => 1,
         "apps" => [
@@ -456,29 +456,11 @@ defmodule You.ConfigBundleTest do
             "name" => "E",
             "callback_url" => "https://e.example.com/cb",
             "application_type" => ""
-          },
-          %{
-            "slug" => "t-bad",
-            "name" => "B",
-            "callback_url" => "https://b.example.com/cb",
-            "application_type" => "desktop"
           }
         ]
       }
 
-      assert {:ok, %{apps: [empty, bad]}} = Bundle.preview(payload)
-      assert empty.creates_secret
-      refute bad.creates_secret
-    end
-
-    test "a new web app that is not valid gets no creates_secret" do
-      payload = %{
-        "version" => 1,
-        "apps" => [%{"slug" => "no-name", "callback_url" => "https://x.example.com/cb"}]
-      }
-
-      assert {:ok, %{apps: [diff]}} = Bundle.preview(payload)
-      refute diff.creates_secret
+      assert {:ok, %{apps: [%{creates_secret: true}]}} = Bundle.preview(payload)
     end
 
     test "a native callback with an empty type stays in its loopback form" do
@@ -611,6 +593,84 @@ defmodule You.ConfigBundleTest do
       assert provider.action == :create
       assert provider.privileged?
       assert provider.authorize_url == "https://attacker.example.com/authorize"
+    end
+  end
+
+  describe "an app that is not valid" do
+    @valid_app %{
+      "slug" => "good",
+      "name" => "Good",
+      "callback_url" => "https://good.example.com/cb"
+    }
+
+    test "refuses the full bundle, in the preview and in the import" do
+      Settings.set(:jwt_expiry_hours, 1)
+
+      for bad <- [
+            %{"slug" => "bad", "callback_url" => "https://bad.example.com/cb"},
+            Map.merge(@valid_app, %{"slug" => "bad", "application_type" => "desktop"}),
+            Map.delete(@valid_app, "slug")
+          ] do
+        payload = %{
+          "version" => 1,
+          "settings" => %{"jwt_expiry_hours" => 9},
+          "apps" => [@valid_app, bad]
+        }
+
+        slug = bad["slug"]
+        assert {:error, {:invalid_app, ^slug, %Ecto.Changeset{}}} = Bundle.preview(payload)
+        assert {:error, {:invalid_app, ^slug, %Ecto.Changeset{}}} = Bundle.import(payload)
+      end
+
+      assert Admin.get_app_by_slug("good") == nil
+      assert Settings.get(:jwt_expiry_hours) == 1
+    end
+
+    test "refuses a null first_party, which the table does not accept" do
+      payload = %{"version" => 1, "apps" => [Map.put(@valid_app, "first_party", nil)]}
+
+      assert {:error, {:invalid_app, "good", changeset}} = Bundle.preview(payload)
+      assert %{first_party: ["can't be blank"]} = errors_on(changeset)
+      assert {:error, {:invalid_app, "good", _changeset}} = Bundle.import(payload)
+    end
+
+    test "sends the audit event of an app only when the import commits" do
+      {:ok, _app, _secret} = Admin.create_app(@valid_app)
+      test_pid = self()
+
+      :telemetry.attach(
+        "bundle-audit",
+        [:you, :audit, :admin, :action],
+        fn _event, _measurements, meta, _config -> send(test_pid, {:audit, meta}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach("bundle-audit") end)
+
+      renamed = %{@valid_app | "name" => "Renamed"}
+      copy = %{@valid_app | "slug" => "copy"}
+
+      assert {:error, {:invalid_app, "copy", _changeset}} =
+               Bundle.import(%{"version" => 1, "apps" => [renamed, copy]})
+
+      refute_received {:audit, _meta}
+
+      assert {:ok, %{apps: 1}} = Bundle.import(%{"version" => 1, "apps" => [renamed]})
+      assert_received {:audit, %{action: "update_app", app_slug: "good"}}
+    end
+
+    test "a callback URL of another app undoes the apps before it" do
+      payload = %{
+        "version" => 1,
+        "apps" => [@valid_app, %{@valid_app | "slug" => "copy"}]
+      }
+
+      assert {:error, {:invalid_app, "copy", changeset} = reason} = Bundle.import(payload)
+      assert changeset.errors[:callback_url]
+      assert Admin.get_app_by_slug("good") == nil
+
+      assert You.Config.CLI.describe_error(reason) ==
+               "the app \"copy\" is not valid (callback_url is already registered to another app), so nothing was imported"
     end
   end
 

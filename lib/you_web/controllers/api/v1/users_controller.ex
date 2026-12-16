@@ -3,6 +3,7 @@ defmodule YouWeb.API.V1.UsersController do
 
   alias You.Accounts
   alias You.Admin
+  alias You.ChangesetErrors
   alias YouWeb.API.V1.JSON
 
   @default_limit 100
@@ -92,6 +93,6 @@ defmodule YouWeb.API.V1.UsersController do
   defp unprocessable(conn, changeset) do
     conn
     |> put_status(422)
-    |> json(%{error: "validation_failed", details: JSON.changeset_errors(changeset)})
+    |> json(%{error: "validation_failed", details: ChangesetErrors.to_map(changeset)})
   end
 end

@@ -3019,7 +3019,7 @@ defmodule YouWeb.ConsoleLive do
         </form>
 
         <p :if={@import_error} class="font-mono text-[11px] text-signal-down">
-          Could not read this bundle: {import_error_copy(@import_error)}.
+          Cannot import this bundle: {import_error_copy(@import_error)}.
         </p>
 
         <div :if={@import_preview} class="space-y-4 rounded-md border border-border bg-muted/30 p-3">
@@ -3150,6 +3150,9 @@ defmodule YouWeb.ConsoleLive do
   defp import_error_copy(:wrong_password), do: "wrong password"
   defp import_error_copy(:malformed), do: "not a bundle"
   defp import_error_copy(:unsupported_version), do: "exported by a newer version of You"
+
+  defp import_error_copy({:invalid_app, _slug, _changeset} = reason),
+    do: You.Config.CLI.describe_error(reason)
 
   defp privileged_row?(privileged?, changed?), do: privileged? and changed?
 

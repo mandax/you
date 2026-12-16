@@ -15,6 +15,7 @@ defmodule YouWeb.API.V1.ConfigController do
   """
   use YouWeb, :controller
 
+  alias You.ChangesetErrors
   alias You.Config.Bundle
   alias You.Config.Vault
 
@@ -77,6 +78,12 @@ defmodule YouWeb.API.V1.ConfigController do
   defp open(_params), do: {:error, :password_and_bundle_required}
 
   defp bundle_error(conn, :wrong_password), do: error(conn, :unauthorized, "wrong_password")
+
+  defp bundle_error(conn, {:invalid_app, slug, changeset}) do
+    conn
+    |> put_status(:unprocessable_entity)
+    |> json(%{error: "invalid_app", app: slug, details: ChangesetErrors.to_map(changeset)})
+  end
 
   defp bundle_error(conn, reason) when is_atom(reason),
     do: error(conn, :unprocessable_entity, Atom.to_string(reason))

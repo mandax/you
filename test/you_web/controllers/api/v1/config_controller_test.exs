@@ -127,6 +127,23 @@ defmodule YouWeb.API.V1.ConfigControllerTest do
       assert Settings.get(:jwt_expiry_hours) == 6
     end
 
+    test "names the app that is not valid", %{conn: conn} do
+      bundle =
+        You.Config.Vault.seal(%{"version" => 1, "apps" => [%{"slug" => "no-name"}]}, @password)
+
+      conn =
+        post(conn, ~p"/api/v1/config/bundle/import", %{
+          "password" => @password,
+          "bundle" => bundle
+        })
+
+      assert %{
+               "error" => "invalid_app",
+               "app" => "no-name",
+               "details" => %{"name" => ["can't be blank"]}
+             } = json_response(conn, 422)
+    end
+
     test "refuses to carry instance identity in, as the console does", %{conn: conn} do
       Settings.set(:api_token, "test-api-token")
       bundle = export!(conn)

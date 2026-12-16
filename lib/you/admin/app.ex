@@ -375,7 +375,7 @@ defmodule You.Admin.App do
       :code_expiry_minutes,
       :custom_claims
     ])
-    |> validate_required([:slug, :name, :callback_url])
+    |> validate_required([:slug, :name, :callback_url, :first_party])
     |> validate_native_callback()
     |> clear_native_secret()
     |> validate_slug()

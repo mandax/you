@@ -42,6 +42,11 @@ of them at once.
   the in-process exchange of such a build no longer refreshes with the
   `client_id` alone. Its users sign in again.
 
+- **An app that is not valid refuses the full bundle import.** The preview and
+  the import now name the app and change nothing. Before, the import skipped
+  the app and reported success. Run the preview before you rely on a stored
+  bundle: an old bundle can hold an app that the rules of this version refuse.
+
 ### Added
 
 - **Native apps (RFC 8252).** An app can have the application type `native`:
