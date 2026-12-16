@@ -281,6 +281,14 @@ defmodule You.Accounts.UserToken do
           fragment("json_extract(?, '$.app')", t.meta) in ^app_slugs
   end
 
+  @doc "The sessions of all users that name one of the apps `app_slugs` in their metadata."
+  def app_sessions_query(app_slugs) when is_list(app_slugs) do
+    from t in UserToken,
+      where:
+        t.context == "session" and
+          fragment("json_extract(?, '$.app')", t.meta) in ^app_slugs
+  end
+
   @doc """
   Verifies an auth code and returns the underlying lookup query.
 

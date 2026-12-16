@@ -238,6 +238,10 @@ curl -X DELETE -H "Authorization: Bearer $API_TOKEN" \
 
 `204` with an empty body.
 
+The delete also stops the refresh tokens and the unused authorization codes of
+the app. If you create an app with the same `slug` again, its users sign in
+again.
+
 ### Assign a user's role in an app
 
 ```sh

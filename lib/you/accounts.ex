@@ -1206,13 +1206,15 @@ defmodule You.Accounts do
 
   @doc """
   Deletes the refresh tokens and the unused authorization codes of all users
-  for the apps `app_slugs`.
+  for the apps `app_slugs`. The sessions that name one of these apps stay, but
+  no longer name it.
 
   `You.Admin` calls it when a slug leaves or joins an app. A token names its
   app by the slug, so a later app with the same slug would own the token.
   """
   def delete_app_tokens(app_slugs) when is_list(app_slugs) do
     {_count, nil} = Repo.delete_all(UserToken.app_tokens_query(app_slugs))
+    {_count, nil} = Repo.update_all(UserToken.app_sessions_query(app_slugs), set: [meta: nil])
     :ok
   end
 

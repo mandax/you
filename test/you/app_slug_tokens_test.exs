@@ -6,6 +6,7 @@ defmodule You.AppSlugTokensTest do
   use You.DataCase
 
   alias You.Accounts
+  alias You.Accounts.UserToken
   alias You.AccountsFixtures
   alias You.Admin
 
@@ -66,6 +67,35 @@ defmodule You.AppSlugTokensTest do
 
     assert Accounts.rotate_refresh_token(refresh, {:confidential, "reused"}) ==
              {:error, :invalid}
+  end
+
+  test "a new app on a used slug does not get the earlier sessions", %{user: user, app: app} do
+    session = Accounts.generate_user_session_token(user, "old-slug")
+
+    {:ok, _app} = Admin.delete_app(app)
+    {:ok, _app, _secret} = Admin.create_app(attrs("old-slug"))
+
+    assert [%{app: nil}] = Accounts.list_user_sessions(user)
+    assert Accounts.get_user_by_session_token(session)
+  end
+
+  test "a login gives no token when an admin deletes the app during the login" do
+    You.Settings.set(:feature_guest_login, true)
+    {:ok, app, secret} = Admin.create_app(Map.put(attrs("shop"), :first_party, true))
+
+    :telemetry.attach(
+      "delete-during-login",
+      [:you, :audit, :user, :registered],
+      fn _event, _measurements, _meta, _config -> Admin.delete_app(app) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach("delete-during-login") end)
+
+    assert {:error, :invalid_client} =
+             GenServer.call(You.IAM.Server, {:guest_login, "shop", secret, %{}})
+
+    refute You.Repo.exists?(UserToken.app_tokens_query(["shop"]))
   end
 
   defp refresh_token(user, slug),
