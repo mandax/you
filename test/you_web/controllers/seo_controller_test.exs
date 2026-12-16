@@ -1,5 +1,5 @@
 defmodule YouWeb.SEOControllerTest do
-  use YouWeb.ConnCase, async: true
+  use YouWeb.ConnCase
 
   describe "GET /robots.txt" do
     test "allows crawling and points at the sitemap", %{conn: conn} do

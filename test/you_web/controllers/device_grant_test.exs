@@ -3,7 +3,7 @@ defmodule YouWeb.DeviceGrantTest do
   The HTTP side of the device authorization grant (RFC 8628): the device
   authorization endpoint and the device-code grant of the token endpoint.
   """
-  use YouWeb.ConnCase, async: true
+  use YouWeb.ConnCase
 
   alias You.AccountsFixtures
   alias You.DeviceAuthorizations

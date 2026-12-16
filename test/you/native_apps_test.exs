@@ -3,7 +3,7 @@ defmodule You.NativeAppsTest do
   Native public clients (RFC 8252): no client secret, and a loopback callback
   that matches on any port.
   """
-  use You.DataCase, async: true
+  use You.DataCase
 
   alias You.Admin
 

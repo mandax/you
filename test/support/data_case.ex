@@ -8,10 +8,9 @@ defmodule You.DataCase do
 
   Finally, if the test case interacts with the database,
   we enable the SQL sandbox, so changes done to the database
-  are reverted at the end of every test. If you are using
-  PostgreSQL, you can even run database tests asynchronously
-  by setting `use You.DataCase, async: true`, although
-  this option is not recommended for other databases.
+  are reverted at the end of every test. Do not set `async: true`:
+  SQLite has one writer, so database tests run one at a time.
+  `mix test.partitions` runs them in parallel on many databases.
   """
 
   use ExUnit.CaseTemplate
@@ -35,8 +34,9 @@ defmodule You.DataCase do
   @doc """
   Sets up the sandbox based on the test tags.
 
-  The pool has one connection (`config/test.exs`), so a test waits here until
-  the test before it ends.
+  Raises for an `async: true` test. Two such tests compete for the one write
+  lock of SQLite, and the test that waits can block the test that has the lock
+  until both fail with "Database busy" (#161).
 
   **In-flight webhook deliveries are stopped.** `You.Accounts.register_user/1`
   emits telemetry that fans out into `You.Webhooks.Dispatcher`, so any test
@@ -46,16 +46,17 @@ defmodule You.DataCase do
   clearing the endpoint cache — whose rows the sandbox has just rolled back —
   confines a delivery to the test that caused it.
 
-  Two honest limits on that. ExUnit stops `start_supervised!` children before
-  it runs `on_exit`, so a delivery sleeping between attempts can still post to
-  an already-dead server in that window; the test backoff is 10ms, so the
-  window is small, but it is not zero. And terminating deliveries is a global
-  action: an async test's teardown will also kill a concurrently running test's
-  deliveries. No async test asserts on deliveries today — a test that needs to
-  would have to own the dispatcher rather than share it.
+  One limit: ExUnit stops `start_supervised!` children before it runs
+  `on_exit`, so a delivery that sleeps between attempts can still post to a dead
+  server in that window. The test backoff is 10 ms, so the window is small.
   """
-  def setup_sandbox(tags) do
-    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(You.Repo, shared: not tags[:async])
+  def setup_sandbox(%{async: true, module: module}) do
+    raise ArgumentError,
+          "#{inspect(module)} uses the database, so it cannot set `async: true` (#161)"
+  end
+
+  def setup_sandbox(_tags) do
+    pid = Ecto.Adapters.SQL.Sandbox.start_owner!(You.Repo, shared: true)
 
     on_exit(fn ->
       stop_webhook_deliveries()

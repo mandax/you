@@ -1,4 +1,8 @@
 ExUnit.start()
+
+# The dispatcher reads its endpoints after the application starts. Wait for that
+# query: the sandbox mode below takes the connection away from it.
+_ = :sys.get_state(You.Webhooks.Dispatcher)
 Ecto.Adapters.SQL.Sandbox.mode(You.Repo, :manual)
 
 # Delete the test database file of this run (and of this partition) after the

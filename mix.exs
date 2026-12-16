@@ -3,6 +3,9 @@ defmodule You.MixProject do
 
   @source_url "https://github.com/mandax/you"
 
+  # The same number as the CI matrix (`.github/workflows/ci.yml`).
+  @test_partitions 4
+
   def project do
     [
       app: :you,
@@ -42,7 +45,7 @@ defmodule You.MixProject do
 
   def cli do
     [
-      preferred_envs: [precommit: :test]
+      preferred_envs: [precommit: :test, "test.partitions": :test]
     ]
   end
 
@@ -107,6 +110,7 @@ defmodule You.MixProject do
       "ecto.setup": ["ecto.create", "ecto.migrate", "run priv/repo/seeds.exs"],
       "ecto.reset": ["ecto.drop", "ecto.setup"],
       test: ["ecto.create --quiet", "ecto.migrate --quiet", "test"],
+      "test.partitions": ["compile", &test_partitions/1],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": [
         "compile",
@@ -121,7 +125,36 @@ defmodule You.MixProject do
         "esbuild you --minify",
         "phx.digest"
       ],
-      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
+      precommit: [
+        "compile --warnings-as-errors",
+        "deps.unlock --unused",
+        "format",
+        "test.partitions"
+      ]
     ]
+  end
+
+  # Runs the suite as CI does: one `mix test` process and one database file
+  # (`config/test.exs`) for each partition, all at the same time.
+  defp test_partitions(args) do
+    failed =
+      1..@test_partitions
+      |> Task.async_stream(&{&1, test_partition(&1, args)},
+        max_concurrency: @test_partitions,
+        timeout: :infinity
+      )
+      |> Enum.flat_map(fn {:ok, {partition, {output, status}}} ->
+        Mix.shell().info("==> Partition #{partition}\n#{output}")
+        if status == 0, do: [], else: [partition]
+      end)
+
+    if failed != [], do: Mix.raise("Tests failed in partitions: #{Enum.join(failed, ", ")}")
+  end
+
+  defp test_partition(partition, args) do
+    System.cmd("mix", ["test", "--partitions", "#{@test_partitions}" | args],
+      env: [{"MIX_ENV", "test"}, {"MIX_TEST_PARTITION", "#{partition}"}],
+      stderr_to_stdout: true
+    )
   end
 end

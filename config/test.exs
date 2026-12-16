@@ -4,19 +4,12 @@ import Config
 config :bcrypt_elixir, :log_rounds, 1
 
 config :you, You.Repo,
-  # One database file for each test partition (`mix test --partitions N`),
-  # so that the partitions do not share one SQLite write lock.
+  # One database file for each test partition (`mix test.partitions`). SQLite
+  # has one writer, so database tests run one at a time in each partition
+  # (`You.DataCase.setup_sandbox/1`) and in parallel only between partitions.
   database: "priv/repo/you_test#{System.get_env("MIX_TEST_PARTITION")}.db",
   pool: Ecto.Adapters.SQL.Sandbox,
-  # One connection, so that a test waits for the database in the queue of the
-  # pool and not inside SQLite (#161). SQLite has one writer, so two tests never
-  # write at the same time in any case. A test that waits inside SQLite sleeps in
-  # native code, and there it can suspend the test that holds the write lock:
-  # both then wait until `busy_timeout` ends, with "Database busy".
-  pool_size: 1,
-  # How long a test can wait in that queue, in milliseconds. The default (50)
-  # refuses a test that waits for only a few others.
-  queue_target: 60_000,
+  pool_size: 5,
   journal_mode: :wal,
   # The sandbox ignores this key. It is here for parity with dev and prod.
   default_transaction_mode: :immediate

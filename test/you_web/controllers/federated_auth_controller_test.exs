@@ -406,10 +406,11 @@ defmodule YouWeb.FederatedAuthControllerTest do
     test "a tampered state is refused" do
       create_provider!()
       {conn, state} = start_flow(build_conn(), "google")
-      tampered = String.replace_prefix(state, String.first(state), "x")
 
       conn =
-        conn |> recycle() |> get(~p"/auth/google/callback", %{"code" => "x", "state" => tampered})
+        conn
+        |> recycle()
+        |> get(~p"/auth/google/callback", %{"code" => "x", "state" => "x" <> state})
 
       assert redirected_to(conn) == ~p"/users/log-in"
       assert Phoenix.Flash.get(conn.assigns.flash, :error) =~ "state mismatch"

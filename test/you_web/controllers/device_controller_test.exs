@@ -1,6 +1,6 @@
 defmodule YouWeb.DeviceControllerTest do
   @moduledoc "The verification page of the device authorization grant (RFC 8628)."
-  use YouWeb.ConnCase, async: true
+  use YouWeb.ConnCase
 
   alias You.DeviceAuthorizations
 

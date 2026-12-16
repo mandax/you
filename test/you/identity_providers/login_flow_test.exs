@@ -7,7 +7,7 @@ defmodule You.IdentityProviders.LoginFlowTest do
   cases an HTTP test can't cheaply set up (a genuinely expired row).
   """
 
-  use You.DataCase, async: true
+  use You.DataCase
 
   alias You.IdentityProviders
   alias You.IdentityProviders.LoginFlow
