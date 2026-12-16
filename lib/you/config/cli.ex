@@ -24,6 +24,7 @@ defmodule You.Config.CLI do
   There is deliberately no `--password` flag.
   """
 
+  alias You.ChangesetErrors
   alias You.Config.Bundle
   alias You.Config.Vault
 
@@ -188,20 +189,8 @@ defmodule You.Config.CLI do
     do: "that bundle was written by a newer You than this one"
 
   def describe_error({:invalid_app, slug, changeset}) do
-    errors =
-      changeset
-      |> Ecto.Changeset.traverse_errors(fn {message, opts} ->
-        Regex.replace(~r"%{(\w+)}", message, fn _match, key ->
-          Enum.find_value(opts, key, fn {name, value} ->
-            if Atom.to_string(name) == key, do: to_string(value)
-          end)
-        end)
-      end)
-      |> Enum.map_join(", ", fn {field, messages} ->
-        "#{field} #{Enum.join(messages, " and ")}"
-      end)
-
-    "the app #{inspect(slug)} is not valid (#{errors}), so nothing was imported"
+    "the app #{inspect(slug)} is not valid (#{ChangesetErrors.to_line(changeset)}), " <>
+      "so nothing was imported"
   end
 
   def describe_error(reason), do: "import failed: #{inspect(reason)}"

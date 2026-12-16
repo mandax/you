@@ -41,15 +41,5 @@ defmodule YouWeb.API.V1.JSON do
   @doc """
   Formats changeset errors as `%{field => [message, ...]}`.
   """
-  def changeset_errors(%Ecto.Changeset{} = changeset) do
-    Ecto.Changeset.traverse_errors(changeset, fn {msg, opts} ->
-      Enum.reduce(opts, msg, fn
-        {key, value}, acc when is_binary(value) or is_atom(value) or is_number(value) ->
-          String.replace(acc, "%{#{key}}", to_string(value))
-
-        _opt, acc ->
-          acc
-      end)
-    end)
-  end
+  defdelegate changeset_errors(changeset), to: You.ChangesetErrors, as: :to_map
 end
