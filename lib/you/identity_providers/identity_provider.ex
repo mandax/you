@@ -20,7 +20,7 @@ defmodule You.IdentityProviders.IdentityProvider do
     field :display_name, :string
     field :kind, :string
     field :client_id, :string
-    field :client_secret, :binary
+    field :client_secret, :binary, redact: true
     field :issuer, :string
     field :authorize_url, :string
     field :token_url, :string
@@ -52,7 +52,7 @@ defmodule You.IdentityProviders.IdentityProvider do
       :enabled,
       :sort_order
     ])
-    |> validate_required([:slug, :display_name, :kind])
+    |> validate_required([:slug, :display_name, :kind, :enabled, :sort_order])
     |> unique_constraint(:slug)
     |> put_encrypted_secret(attrs)
   end
