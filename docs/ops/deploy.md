@@ -226,6 +226,26 @@ bin/you eval 'You.Release.migrate()'
 Run migrations after every upgrade, before (or as part of) starting the new
 version. `bootstrap_admin/2` also runs migrations.
 
+### Return to an earlier version
+
+Make a backup before each upgrade (see [backup.md](backup.md)). An earlier
+version does not know the migrations of a later one. Undo them before you start
+the earlier version:
+
+1. Stop You.
+2. With the image of the **later** version, undo its migrations. The number is
+   the first migration to undo:
+
+   ```bash
+   bin/you eval 'You.Release.rollback(You.Repo, 20261216161829)'
+   ```
+
+3. Start the earlier version.
+
+`20261216161829` moves the app of each token from `meta` to `app_id`. Without
+step 2, a version from before that migration reads each token as a token with no
+app.
+
 ### Logs
 
 The release logs to stdout; collect it with your container runtime or process
