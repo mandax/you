@@ -10,6 +10,9 @@ config :you, You.Repo,
   database: "priv/repo/you_test#{System.get_env("MIX_TEST_PARTITION")}.db",
   pool: Ecto.Adapters.SQL.Sandbox,
   pool_size: 5,
+  # The first write of each test waits this long for the previous test to
+  # release the write lock (`You.DataCase.setup_sandbox/1`).
+  busy_timeout: 10_000,
   journal_mode: :wal,
   # The sandbox ignores this key. It is here for parity with dev and prod.
   default_transaction_mode: :immediate

@@ -35,8 +35,8 @@ defmodule You.DataCase do
   Sets up the sandbox based on the test tags.
 
   Raises for an `async: true` test. Two such tests compete for the one write
-  lock of SQLite, and the test that waits can block the test that has the lock
-  until both fail with "Database busy" (#161).
+  lock of SQLite. The test that waits can block the test that has the lock, and
+  the result is "Database busy" (#161).
 
   **The first statement is a write that matches no rows.** `stop_owner/1`
   returns before the sandbox rolls back the previous test, so the write lock can
@@ -63,12 +63,13 @@ defmodule You.DataCase do
 
   def setup_sandbox(_tags) do
     pid = Ecto.Adapters.SQL.Sandbox.start_owner!(You.Repo, shared: true)
-    You.Repo.query!("DELETE FROM schema_migrations WHERE 0")
 
     on_exit(fn ->
       stop_webhook_deliveries()
       Ecto.Adapters.SQL.Sandbox.stop_owner(pid)
     end)
+
+    You.Repo.query!("DELETE FROM schema_migrations WHERE 0")
   end
 
   defp stop_webhook_deliveries do
