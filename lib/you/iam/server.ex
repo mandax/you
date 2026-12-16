@@ -473,8 +473,6 @@ defmodule You.IAM.Server do
     end)
   end
 
-  defp issue_exchange_token(_user, _scopes, nil), do: nil
-
   defp issue_exchange_token(user, scopes, app_slug) do
     Accounts.create_refresh_token(user, scopes, app_slug, exchange_client_auth(app_slug))
   end

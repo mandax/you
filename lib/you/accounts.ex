@@ -472,7 +472,7 @@ defmodule You.Accounts do
   bind the code to a PKCE verifier that must be presented at exchange time.
 
   Pass `app_slug` when the code is issued for a known app; it is returned by
-  `consume_auth_code/2` and drives per-app role claims in the issued JWT. A slug
+  `consume_auth_code/3` and drives per-app role claims in the issued JWT. A slug
   that names no app raises: the code must never become a code with no app.
   `consume_auth_code/3` refuses a code with no app.
   """
@@ -496,8 +496,9 @@ defmodule You.Accounts do
       and passes `client_authenticated: true`.
 
   A code issued without a challenge is redeemable **only** by an authenticated
-  client. The code is single-use; it is always deleted once found, so a failed
-  verification cannot be retried — including when it turns out to be expired.
+  client. The code is single-use: You deletes it before it checks the expiry and
+  the proof, so a client cannot try a failed check again. Only the refusals below
+  that say so keep the code.
 
   How long a code lives is the issuing app's decision (`code_expiry_minutes`),
   which is not knowable until the code's metadata has been read. The lookup is
@@ -509,7 +510,8 @@ defmodule You.Accounts do
   and the result is `{:error, :client_mismatch}`.
 
   A code with no app belongs to no client. You refuses it to each caller, also
-  with a correct secret or verifier: the result is `{:error, :no_app}`.
+  with a correct secret or verifier, and does not use it up: the result is
+  `{:error, :no_app}`.
 
   A code that names its app only in `meta` is from a version before `app_id`.
   You refuses it and does not use it up: the result is `{:error, :not_found}`.
