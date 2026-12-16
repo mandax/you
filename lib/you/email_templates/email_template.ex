@@ -20,7 +20,7 @@ defmodule You.EmailTemplates.EmailTemplate do
   def changeset(template, attrs, required_variables \\ []) do
     template
     |> cast(attrs, [:key, :subject, :body])
-    |> update_change(:subject, &String.trim/1)
+    |> update_change(:subject, &(&1 && String.trim(&1)))
     |> validate_required([:key, :subject, :body])
     |> validate_length(:subject, max: 200)
     |> validate_length(:body, max: 10_000)

@@ -79,10 +79,14 @@ defmodule YouWeb.API.V1.ConfigController do
 
   defp bundle_error(conn, :wrong_password), do: error(conn, :unauthorized, "wrong_password")
 
-  defp bundle_error(conn, {:invalid_app, slug, changeset}) do
+  defp bundle_error(conn, {:invalid, section, key, changeset}) do
     conn
     |> put_status(:unprocessable_entity)
-    |> json(%{error: "invalid_app", app: slug, details: ChangesetErrors.to_map(changeset)})
+    |> json(%{
+      :error => "invalid_#{section}",
+      :details => ChangesetErrors.to_map(changeset),
+      section => key
+    })
   end
 
   defp bundle_error(conn, reason) when is_atom(reason),

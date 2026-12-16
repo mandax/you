@@ -337,12 +337,22 @@ Same body, `POST /api/v1/config/bundle/import`. Upserts by natural key
 deletes: an instance that has diverged keeps whatever the bundle does not
 mention. Applied in one transaction.
 
-An app that is not valid refuses the full bundle, in the preview and in the
-import. The answer names the app, and nothing changes:
+An app, an identity provider, a webhook endpoint or an email template that is
+not valid refuses the full bundle, in the preview and in the import. The answer
+names the item, and nothing changes:
 
 ```json
 {"error": "invalid_app", "app": "my-app", "details": {"callback_url": ["can't be blank"]}}
 ```
+
+`error` and the field that names the item follow the section:
+
+| Section | `error` | Field |
+| -- | -- | -- |
+| `apps` | `invalid_app` | `app` (the slug) |
+| `identity_providers` | `invalid_identity_provider` | `identity_provider` (the slug) |
+| `webhook_endpoints` | `invalid_webhook_endpoint` | `webhook_endpoint` (the URL) |
+| `email_templates` | `invalid_email_template` | `email_template` (the key) |
 
 ### From the command line
 

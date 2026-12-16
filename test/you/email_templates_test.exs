@@ -183,15 +183,5 @@ defmodule You.EmailTemplatesTest do
       {subject, _body} = EmailTemplates.render("reset_password", %{url: "https://x"})
       assert subject == "Reset it"
     end
-
-    test "a bundle carrying an unknown template does not blow up the import" do
-      payload = %{
-        "version" => 1,
-        "email_templates" => [%{"key" => "newsletter", "subject" => "Hi", "body" => "Hello"}]
-      }
-
-      assert {:ok, summary} = You.Config.Bundle.import(payload)
-      assert summary.email_templates == 0
-    end
   end
 end
