@@ -135,11 +135,12 @@ defmodule You.MixProject do
   end
 
   # Runs the suite as CI does: one `mix test` process and one database file
-  # (`config/test.exs`) for each partition, all at the same time.
-  defp test_partitions(args) do
+  # (`config/test.exs`) for each partition, all at the same time. It takes no
+  # arguments: with a filter, a partition that gets no test fails.
+  defp test_partitions([]) do
     failed =
       1..@test_partitions
-      |> Task.async_stream(&{&1, test_partition(&1, args)},
+      |> Task.async_stream(&{&1, test_partition(&1)},
         max_concurrency: @test_partitions,
         timeout: :infinity
       )
@@ -151,8 +152,12 @@ defmodule You.MixProject do
     if failed != [], do: Mix.raise("Tests failed in partitions: #{Enum.join(failed, ", ")}")
   end
 
-  defp test_partition(partition, args) do
-    System.cmd("mix", ["test", "--partitions", "#{@test_partitions}" | args],
+  defp test_partitions(_args) do
+    Mix.raise("mix test.partitions runs the full suite. Use mix test to select tests or options.")
+  end
+
+  defp test_partition(partition) do
+    System.cmd("mix", ["test", "--partitions", "#{@test_partitions}"],
       env: [{"MIX_ENV", "test"}, {"MIX_TEST_PARTITION", "#{partition}"}],
       stderr_to_stdout: true
     )
