@@ -2,6 +2,7 @@ defmodule YouWeb.API.V1.AppsController do
   use YouWeb, :controller
 
   alias You.Admin
+  alias You.ChangesetErrors
   alias You.Roles
   alias YouWeb.API.V1.JSON
 
@@ -117,6 +118,6 @@ defmodule YouWeb.API.V1.AppsController do
   defp unprocessable(conn, changeset) do
     conn
     |> put_status(422)
-    |> json(%{error: "validation_failed", details: JSON.changeset_errors(changeset)})
+    |> json(%{error: "validation_failed", details: ChangesetErrors.to_map(changeset)})
   end
 end

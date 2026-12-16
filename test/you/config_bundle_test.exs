@@ -626,6 +626,39 @@ defmodule You.ConfigBundleTest do
       assert Settings.get(:jwt_expiry_hours) == 1
     end
 
+    test "refuses a null first_party, which the table does not accept" do
+      payload = %{"version" => 1, "apps" => [Map.put(@valid_app, "first_party", nil)]}
+
+      assert {:error, {:invalid_app, "good", changeset}} = Bundle.preview(payload)
+      assert %{first_party: ["can't be blank"]} = errors_on(changeset)
+      assert {:error, {:invalid_app, "good", _changeset}} = Bundle.import(payload)
+    end
+
+    test "sends the audit event of an app only when the import commits" do
+      {:ok, _app, _secret} = Admin.create_app(@valid_app)
+      test_pid = self()
+
+      :telemetry.attach(
+        "bundle-audit",
+        [:you, :audit, :admin, :action],
+        fn _event, _measurements, meta, _config -> send(test_pid, {:audit, meta}) end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach("bundle-audit") end)
+
+      renamed = %{@valid_app | "name" => "Renamed"}
+      copy = %{@valid_app | "slug" => "copy"}
+
+      assert {:error, {:invalid_app, "copy", _changeset}} =
+               Bundle.import(%{"version" => 1, "apps" => [renamed, copy]})
+
+      refute_received {:audit, _meta}
+
+      assert {:ok, %{apps: 1}} = Bundle.import(%{"version" => 1, "apps" => [renamed]})
+      assert_received {:audit, %{action: "update_app", app_slug: "good"}}
+    end
+
     test "a callback URL of another app undoes the apps before it" do
       payload = %{
         "version" => 1,

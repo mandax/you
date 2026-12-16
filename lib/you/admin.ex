@@ -57,20 +57,49 @@ defmodule You.Admin do
   Returns `{:ok, app, client_secret | nil}` or `{:error, changeset}`.
   """
   def create_app(attrs) do
+    with {:ok, app, secret, change} <- write_app(%App{}, attrs) do
+      announce_app_change(change)
+      {:ok, app, secret}
+    end
+  end
+
+  @doc """
+  Writes an app for a caller that has its own transaction, for example a bundle
+  import. A new app has no `id`. A `native` app that `attrs` change to `web`
+  gets a client secret, the same as in `convert_to_web_app/2`.
+
+  Returns `{:ok, app, client_secret | nil, change}` or `{:error, changeset}`.
+  It sends no audit event, because the caller can still roll back. Give each
+  `change` to `announce_app_change/1` after the commit.
+  """
+  def write_app(%App{id: nil}, attrs), do: write_new_app(attrs)
+
+  def write_app(%App{application_type: :native} = app, %{"application_type" => type} = attrs)
+      when type in ["web", :web],
+      do: write_conversion(app, attrs)
+
+  def write_app(%App{} = app, attrs), do: write_update(app, attrs)
+
+  @doc """
+  Sends the audit events of a `change` from `write_app/2`, and clears the app
+  cache. Call it after the commit.
+  """
+  def announce_app_change({slug, actions}) do
+    You.Mode.invalidate_app_cache()
+
+    for action <- actions do
+      :telemetry.execute([:you, :audit, :admin, :action], %{}, %{action: action, app_slug: slug})
+    end
+
+    :ok
+  end
+
+  defp write_new_app(attrs) do
     changeset = App.changeset(%App{}, attrs)
     secret = unless App.native?(Ecto.Changeset.apply_changes(changeset)), do: new_secret()
 
-    changeset
-    |> put_secret_hash(secret)
-    |> save_app(&Repo.insert/1)
-    |> case do
-      {:ok, app} ->
-        You.Mode.invalidate_app_cache()
-        {:ok, app, secret}
-
-      {:error, changeset} ->
-        {:error, changeset}
-    end
+    with {:ok, app} <- changeset |> put_secret_hash(secret) |> save_app(&Repo.insert/1),
+         do: {:ok, app, secret, {app.slug, []}}
   end
 
   defp new_secret,
@@ -304,9 +333,9 @@ defmodule You.Admin do
   running the whole `validate_slug/1` pipeline unconditionally rather than
   only the piece that shipped when the row was created.
 
-  What breaks on such a row: renaming it fails validation, importing a
-  configuration bundle that carries it from a pre-validation instance
-  silently skips the app rather than failing, and the non-conforming value
+  What breaks on such a row: renaming it fails validation, an import of a
+  configuration bundle that carries it refuses the full bundle when the
+  destination does not have the app, and the non-conforming value
   is already live everywhere a slug is used — the `client_id` a consumer
   configures, authorize URLs, and the role-resolution key. A reserved slug
   adds one more: `/console/apps/<that slug>` resolves to whatever page now
@@ -426,24 +455,19 @@ defmodule You.Admin do
   Returns `{:ok, app}` or `{:error, changeset}`.
   """
   def update_app(%App{} = app, attrs) do
-    result =
-      app
-      |> App.changeset(attrs)
-      |> refuse_web_without_secret(app)
-      |> save_app(&Repo.update/1)
-
-    # Only on success: a rejected changeset that still emitted would put a
-    # change into the audit trail that never happened.
-    with {:ok, _} <- result do
-      You.Mode.invalidate_app_cache()
-
-      :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
-        action: "update_app",
-        app_slug: app.slug
-      })
+    with {:ok, app, nil, change} <- write_update(app, attrs) do
+      announce_app_change(change)
+      {:ok, app}
     end
+  end
 
-    result
+  # The audit names the app by its slug from before the save, also when this
+  # update changes the slug.
+  defp write_update(app, attrs) do
+    changeset = app |> App.changeset(attrs) |> refuse_web_without_secret(app)
+
+    with {:ok, saved} <- save_app(changeset, &Repo.update/1),
+         do: {:ok, saved, nil, {app.slug, ["update_app"]}}
   end
 
   # A web app is a confidential client and needs a secret. A native app has
@@ -472,40 +496,9 @@ defmodule You.Admin do
   native or `attrs` are not valid.
   """
   def convert_to_web_app(%App{application_type: :native} = app, attrs) do
-    attrs = attrs |> Map.new(fn {key, value} -> {to_string(key), value} end)
-    secret = new_secret()
-    # The audit names the app by its slug from before the save, the same as
-    # update_app/2, also when this update changes the slug.
-    slug = app.slug
-    changeset = App.changeset(app, Map.put(attrs, "application_type", "web"))
-    # The same update can change other fields (an API PATCH with a new name,
-    # a bundle import). They get the update_app event that an ordinary update
-    # gets, so a filter on update_app still sees each change of an app.
-    other_fields? = Map.drop(changeset.changes, [:application_type]) != %{}
-
-    changeset
-    |> put_secret_hash(secret)
-    |> save_app(&update_if_native(&1, app.id))
-    |> case do
-      {:ok, saved} ->
-        You.Mode.invalidate_app_cache()
-
-        :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
-          action: "convert_to_web_app",
-          app_slug: slug
-        })
-
-        if other_fields? do
-          :telemetry.execute([:you, :audit, :admin, :action], %{}, %{
-            action: "update_app",
-            app_slug: slug
-          })
-        end
-
-        {:ok, saved, secret}
-
-      {:error, changeset} ->
-        {:error, changeset}
+    with {:ok, app, secret, change} <- write_conversion(app, attrs) do
+      announce_app_change(change)
+      {:ok, app, secret}
     end
   end
 
@@ -514,6 +507,21 @@ defmodule You.Admin do
      app
      |> Ecto.Changeset.change()
      |> Ecto.Changeset.add_error(:application_type, "only a native app becomes web")}
+  end
+
+  # The same update can change other fields (an API PATCH with a new name, a
+  # bundle import). They get the update_app event that an ordinary update gets,
+  # so a filter on update_app still sees each change of an app.
+  defp write_conversion(app, attrs) do
+    attrs = attrs |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    secret = new_secret()
+    changeset = App.changeset(app, Map.put(attrs, "application_type", "web"))
+    other_fields? = Map.drop(changeset.changes, [:application_type]) != %{}
+    actions = ["convert_to_web_app" | if(other_fields?, do: ["update_app"], else: [])]
+
+    with {:ok, saved} <-
+           changeset |> put_secret_hash(secret) |> save_app(&update_if_native(&1, app.id)),
+         do: {:ok, saved, secret, {app.slug, actions}}
   end
 
   @doc """

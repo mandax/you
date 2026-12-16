@@ -15,9 +15,9 @@ defmodule YouWeb.API.V1.ConfigController do
   """
   use YouWeb, :controller
 
+  alias You.ChangesetErrors
   alias You.Config.Bundle
   alias You.Config.Vault
-  alias YouWeb.API.V1.JSON
 
   @doc """
   POST /api/v1/config/bundle — seals this instance's configuration.
@@ -82,7 +82,7 @@ defmodule YouWeb.API.V1.ConfigController do
   defp bundle_error(conn, {:invalid_app, slug, changeset}) do
     conn
     |> put_status(:unprocessable_entity)
-    |> json(%{error: "invalid_app", app: slug, details: JSON.changeset_errors(changeset)})
+    |> json(%{error: "invalid_app", app: slug, details: ChangesetErrors.to_map(changeset)})
   end
 
   defp bundle_error(conn, reason) when is_atom(reason),

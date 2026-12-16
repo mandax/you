@@ -99,21 +99,25 @@ defmodule You.Config.Bundle do
     with :ok <- validate_payload(payload) do
       result =
         Repo.transaction(fn ->
-          {apps, rotate_secrets} = apply_apps(payload["apps"] || [])
+          applied = Enum.map(payload["apps"] || [], &apply_app!/1)
 
-          %{
+          summary = %{
             settings: apply_settings(payload["settings"] || %{}),
-            apps: apps,
-            rotate_secrets: rotate_secrets,
+            apps: length(applied),
+            rotate_secrets: rotate_secrets(applied),
             identity_providers: apply_providers(payload["identity_providers"] || []),
             webhook_endpoints: apply_endpoints(payload["webhook_endpoints"] || []),
             email_templates: apply_email_templates(payload["email_templates"] || [])
           }
+
+          {summary, for({_app, _secret, change} <- applied, do: change)}
         end)
 
-      with {:ok, _summary} <- result, do: You.Webhooks.Dispatcher.reload()
-
-      result
+      with {:ok, {summary, app_changes}} <- result do
+        You.Webhooks.Dispatcher.reload()
+        Enum.each(app_changes, &You.Admin.announce_app_change/1)
+        {:ok, summary}
+      end
     end
   end
 
@@ -237,38 +241,21 @@ defmodule You.Config.Bundle do
     known[key]
   end
 
-  # Returns the count of the apps that the import applied, and the slugs of
-  # the apps that got a new client secret: a new web app, or a native app
-  # that becomes web. The bundle carries no secret, so no one knows the new
-  # one, and the admin must rotate it after the import.
-  defp apply_apps(apps) do
-    results = Enum.map(apps, &apply_app!/1)
-    rotate = for {app, secret} when is_binary(secret) <- results, do: app.slug
-    {length(results), rotate}
-  end
+  # The slugs of the apps that got a new client secret: a new web app, or a
+  # native app that becomes web. The bundle carries no secret, so no one knows
+  # the new one, and the admin must rotate it after the import.
+  defp rotate_secrets(applied),
+    do: for({app, secret, _change} when is_binary(secret) <- applied, do: app.slug)
 
   defp apply_app!(attrs) do
-    case attrs |> find_app() |> apply_app_update(attrs) do
-      {:ok, app, secret} -> {app, secret}
+    case You.Admin.write_app(find_app(attrs) || %App{}, attrs) do
+      {:ok, app, secret, change} -> {app, secret, change}
       {:error, changeset} -> Repo.rollback({:invalid_app, attrs["slug"], changeset})
     end
   end
 
   defp find_app(%{"slug" => slug}) when is_binary(slug), do: Repo.get_by(App, slug: slug)
   defp find_app(_attrs), do: nil
-
-  defp apply_app_update(nil, attrs), do: You.Admin.create_app(attrs)
-
-  defp apply_app_update(
-         %App{application_type: :native} = app,
-         %{"application_type" => type} = attrs
-       )
-       when type in ["web", :web],
-       do: You.Admin.convert_to_web_app(app, attrs)
-
-  defp apply_app_update(app, attrs) do
-    with {:ok, app} <- You.Admin.update_app(app, attrs), do: {:ok, app, nil}
-  end
 
   defp apply_providers(providers) do
     Enum.count(providers, fn attrs ->
@@ -344,7 +331,7 @@ defmodule You.Config.Bundle do
   defp app_diff(attrs) do
     first_party? = truthy?(Map.get(attrs, "first_party", false))
 
-    case Repo.get_by(App, slug: attrs["slug"]) do
+    case find_app(attrs) do
       nil ->
         # A new web app gets a client secret that no one knows until an
         # admin rotates it.

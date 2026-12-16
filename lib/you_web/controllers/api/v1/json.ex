@@ -37,9 +37,4 @@ defmodule YouWeb.API.V1.JSON do
       updated_at: app.updated_at
     }
   end
-
-  @doc """
-  Formats changeset errors as `%{field => [message, ...]}`.
-  """
-  defdelegate changeset_errors(changeset), to: You.ChangesetErrors, as: :to_map
 end
