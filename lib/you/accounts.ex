@@ -1156,7 +1156,7 @@ defmodule You.Accounts do
   @doc """
   Revokes all access the user granted to a given app.
 
-  Deletes these grants of the user for the app, in one transaction:
+  Deletes these records of the user for the app, in one transaction:
 
   - the consent
   - the refresh tokens
@@ -1175,11 +1175,11 @@ defmodule You.Accounts do
   def revoke_app_access(%User{} = user, app_id) do
     case Repo.get(You.Admin.App, app_id) do
       nil -> {0, nil}
-      app -> revoke_app_grants(user, app)
+      app -> delete_app_access(user, app)
     end
   end
 
-  defp revoke_app_grants(user, app) do
+  defp delete_app_access(user, app) do
     {:ok, {count, scopes}} =
       Repo.transaction(fn ->
         Repo.delete_all(UserToken.app_tokens_query(user, app.slug))
