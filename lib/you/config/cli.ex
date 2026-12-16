@@ -187,6 +187,23 @@ defmodule You.Config.CLI do
   def describe_error(:unsupported_version),
     do: "that bundle was written by a newer You than this one"
 
+  def describe_error({:invalid_app, slug, changeset}) do
+    errors =
+      changeset
+      |> Ecto.Changeset.traverse_errors(fn {message, opts} ->
+        Regex.replace(~r"%{(\w+)}", message, fn _match, key ->
+          Enum.find_value(opts, key, fn {name, value} ->
+            if Atom.to_string(name) == key, do: to_string(value)
+          end)
+        end)
+      end)
+      |> Enum.map_join(", ", fn {field, messages} ->
+        "#{field} #{Enum.join(messages, " and ")}"
+      end)
+
+    "the app #{inspect(slug)} is not valid (#{errors}), so nothing was imported"
+  end
+
   def describe_error(reason), do: "import failed: #{inspect(reason)}"
 
   @doc """

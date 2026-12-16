@@ -86,6 +86,10 @@ defmodule You.Config.Bundle do
   a payload this version cannot read, or one whose shape or value types this
   instance cannot safely apply.
 
+  An app that is not valid refuses the full bundle, with
+  `{:error, {:invalid_app, slug, changeset}}`. If the import only skipped it,
+  the summary would show a success and the app would not exist.
+
   Applied in one transaction, so a bundle that fails partway leaves the
   instance as it was. Processes that cache configuration are told to reload
   after the commit, not during it: they query on their own connection, which
@@ -125,6 +129,9 @@ defmodule You.Config.Bundle do
   secrets masked rather than hidden), which apps and identity providers are
   created or updated and where they point, and which instance-identity keys
   were present in the bundle and will be ignored.
+
+  Refuses an app that is not valid, the same as `import/1`. Only the import
+  finds a value that another app already uses, for example a `callback_url`.
   """
   def preview(%{"version" => version} = payload) when version <= @version do
     with :ok <- validate_payload(payload) do
@@ -235,18 +242,22 @@ defmodule You.Config.Bundle do
   # that becomes web. The bundle carries no secret, so no one knows the new
   # one, and the admin must rotate it after the import.
   defp apply_apps(apps) do
-    results =
-      Enum.map(apps, fn attrs ->
-        case Repo.get_by(App, slug: attrs["slug"]) do
-          nil -> You.Admin.create_app(attrs)
-          app -> apply_app_update(app, attrs)
-        end
-      end)
-
-    applied = Enum.count(results, &match?({:ok, _app, _secret}, &1))
-    rotate = for {:ok, app, secret} when is_binary(secret) <- results, do: app.slug
-    {applied, rotate}
+    results = Enum.map(apps, &apply_app!/1)
+    rotate = for {app, secret} when is_binary(secret) <- results, do: app.slug
+    {length(results), rotate}
   end
+
+  defp apply_app!(attrs) do
+    case attrs |> find_app() |> apply_app_update(attrs) do
+      {:ok, app, secret} -> {app, secret}
+      {:error, changeset} -> Repo.rollback({:invalid_app, attrs["slug"], changeset})
+    end
+  end
+
+  defp find_app(%{"slug" => slug}) when is_binary(slug), do: Repo.get_by(App, slug: slug)
+  defp find_app(_attrs), do: nil
+
+  defp apply_app_update(nil, attrs), do: You.Admin.create_app(attrs)
 
   defp apply_app_update(
          %App{application_type: :native} = app,
@@ -336,9 +347,8 @@ defmodule You.Config.Bundle do
     case Repo.get_by(App, slug: attrs["slug"]) do
       nil ->
         # A new web app gets a client secret that no one knows until an
-        # admin rotates it. Attributes that are not valid create no app.
-        creates_secret? =
-          bundle_type(attrs, "web") == "web" and App.changeset(%App{}, attrs).valid?
+        # admin rotates it.
+        creates_secret? = bundle_type(attrs, "web") == "web"
 
         %{
           action: :create,
@@ -498,8 +508,15 @@ defmodule You.Config.Bundle do
          :ok <- validate_list_shape(payload["identity_providers"]),
          :ok <- validate_list_shape(payload["webhook_endpoints"]),
          :ok <- validate_list_shape(payload["email_templates"]) do
-      :ok
+      validate_apps(payload["apps"] || [])
     end
+  end
+
+  defp validate_apps(apps) do
+    Enum.find_value(apps, :ok, fn attrs ->
+      changeset = App.changeset(find_app(attrs) || %App{}, attrs)
+      if not changeset.valid?, do: {:error, {:invalid_app, attrs["slug"], changeset}}
+    end)
   end
 
   defp validate_settings_shape(nil), do: :ok

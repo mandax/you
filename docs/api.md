@@ -337,6 +337,13 @@ Same body, `POST /api/v1/config/bundle/import`. Upserts by natural key
 deletes: an instance that has diverged keeps whatever the bundle does not
 mention. Applied in one transaction.
 
+An app that is not valid refuses the full bundle, in the preview and in the
+import. The answer names the app, and nothing changes:
+
+```json
+{"error": "invalid_app", "app": "my-app", "details": {"callback_url": ["can't be blank"]}}
+```
+
 ### From the command line
 
 Disaster recovery is exactly when the console — and possibly the HTTP

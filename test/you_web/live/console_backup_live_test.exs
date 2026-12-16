@@ -183,6 +183,18 @@ defmodule YouWeb.ConsoleBackupLiveTest do
     assert html =~ "Choose a bundle file first"
   end
 
+  test "the preview names the app that is not valid", %{conn: conn} do
+    sealed = Vault.seal(%{"version" => 1, "apps" => [%{"slug" => "no-name"}]}, @password)
+    {:ok, lv, _html} = live(conn, "/console/backup")
+
+    lv |> bundle_upload(sealed) |> render_upload("bundle.you-bundle")
+    html = render_submit(form(lv, "form[phx-submit=preview_import]"), %{"password" => @password})
+
+    assert html =~ "no-name"
+    assert html =~ "name can&#39;t be blank"
+    refute html =~ "Apply import"
+  end
+
   test "applying an import upserts and emits an audit event", %{conn: conn, admin: admin} do
     :telemetry.attach(
       "backup-import-test",
