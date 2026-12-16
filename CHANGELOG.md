@@ -9,7 +9,7 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
-## Unreleased
+## 0.5.0 — Native apps, device login, and tokens bound to their app
 
 ### Requires your attention
 
