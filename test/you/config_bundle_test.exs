@@ -665,6 +665,7 @@ defmodule You.ConfigBundleTest do
         "apps" => [@valid_app, %{@valid_app | "slug" => "copy"}]
       }
 
+      assert {:error, {:invalid, :app, "copy", _changeset}} = Bundle.preview(payload)
       assert {:error, {:invalid, :app, "copy", changeset} = reason} = Bundle.import(payload)
       assert changeset.errors[:callback_url]
       assert Admin.get_app_by_slug("good") == nil
@@ -694,6 +695,10 @@ defmodule You.ConfigBundleTest do
       for {section, list, bad, field} <- [
             {:identity_provider, "identity_providers", %{@provider | "kind" => ""}, :kind},
             {:identity_provider, "identity_providers", Map.delete(@provider, "slug"), :slug},
+            {:identity_provider, "identity_providers",
+             Map.put(@provider, "client_secret", 12_345), :client_secret},
+            {:identity_provider, "identity_providers",
+             Map.put(@provider, "sort_order", 100_000_000_000_000_000_000), :sort_order},
             {:webhook_endpoint, "webhook_endpoints", %{@endpoint | "events" => ["no:event"]},
              :events},
             {:email_template, "email_templates", %{@template | "body" => "no link"}, :body},
@@ -730,6 +735,38 @@ defmodule You.ConfigBundleTest do
         assert {:error, {:invalid, _section, _key, changeset}} = Bundle.import(payload)
         assert errors_on(changeset) == %{String.to_existing_atom(field) => ["can't be blank"]}
       end
+    end
+
+    test "keeps two webhook endpoints that have the same url" do
+      login = %{@endpoint | "secret" => "one"}
+      grant = %{@endpoint | "secret" => "two", "events" => ["consent:grant"]}
+      payload = %{"version" => 1, "webhook_endpoints" => [login, grant]}
+
+      assert {:ok, %{webhook_endpoints: 2}} = Bundle.import(payload)
+
+      assert ["one", "two"] =
+               You.Webhooks.list_endpoints() |> Enum.map(& &1.secret) |> Enum.sort()
+
+      assert {:ok, %{webhook_endpoints: [%{action: :unchanged}, %{action: :unchanged}]}} =
+               Bundle.preview(Bundle.export())
+
+      assert {:ok, %{webhook_endpoints: 2}} = Bundle.import(payload)
+      assert length(You.Webhooks.list_endpoints()) == 2
+    end
+
+    test "the preview shows the values that the import stores" do
+      {:ok, _app, _secret} = Admin.create_app(@valid_app)
+
+      payload = %{
+        "version" => 1,
+        "apps" => [%{"slug" => "good", "first_party" => "1"}],
+        "identity_providers" => [Map.put(@provider, "enabled", "1")]
+      }
+
+      assert {:ok, %{apps: [app], identity_providers: [provider]}} = Bundle.preview(payload)
+      assert %{first_party: true, privileged?: true} = app
+      assert %{enabled: true, privileged?: true} = provider
+      assert Admin.get_app_by_slug("good").first_party == false
     end
 
     test "the error names the section, the item and the reason, and shows no secret" do

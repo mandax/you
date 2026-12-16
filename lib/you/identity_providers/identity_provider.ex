@@ -33,6 +33,8 @@ defmodule You.IdentityProviders.IdentityProvider do
     timestamps()
   end
 
+  @max_sort_order 2_147_483_647
+
   @doc """
   Builds a changeset for creating or updating a provider.
   """
@@ -53,6 +55,11 @@ defmodule You.IdentityProviders.IdentityProvider do
       :sort_order
     ])
     |> validate_required([:slug, :display_name, :kind, :enabled, :sort_order])
+    # The table cannot hold an integer of more than 64 bits.
+    |> validate_number(:sort_order,
+      greater_than_or_equal_to: -@max_sort_order,
+      less_than_or_equal_to: @max_sort_order
+    )
     |> unique_constraint(:slug)
     |> put_encrypted_secret(attrs)
   end
@@ -61,6 +68,9 @@ defmodule You.IdentityProviders.IdentityProvider do
     case fetch_secret(attrs) do
       {:ok, secret} when is_binary(secret) and secret != "" ->
         put_change(changeset, :client_secret, Crypto.encrypt(secret))
+
+      {:ok, secret} when secret not in [nil, ""] ->
+        add_error(changeset, :client_secret, "is invalid")
 
       _ ->
         changeset

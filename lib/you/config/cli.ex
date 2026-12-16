@@ -188,10 +188,10 @@ defmodule You.Config.CLI do
   def describe_error(:unsupported_version),
     do: "that bundle was written by a newer You than this one"
 
-  def describe_error({:invalid, section, key, changeset}) do
-    section = section |> Atom.to_string() |> String.replace("_", " ")
+  def describe_error({:invalid, item_type, key, changeset}) do
+    item_type = item_type |> Atom.to_string() |> String.replace("_", " ")
 
-    "the #{section} #{inspect(key)} is not valid (#{ChangesetErrors.to_line(changeset)}), " <>
+    "the #{item_type} #{inspect(key)} is not valid (#{ChangesetErrors.to_line(changeset)}), " <>
       "so nothing was imported"
   end
 

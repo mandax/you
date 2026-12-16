@@ -14,8 +14,10 @@ defmodule You.Config.Bundle do
   That is what lets a bundle be imported anywhere.
 
   Import upserts by natural key — settings by key, apps by slug, providers by
-  slug, webhooks by url, email templates by key — and never deletes. An instance that has diverged
-  keeps whatever the bundle does not mention.
+  slug, webhooks by url, email templates by key — and never deletes. An instance
+  that has diverged keeps whatever the bundle does not mention. Two webhooks can
+  have the same url: the second one in the bundle is the second one on the
+  instance.
   """
 
   alias You.Admin.App
@@ -40,15 +42,6 @@ defmodule You.Config.Bundle do
   @endpoint_fields ~w(url events enabled secret)a
 
   @email_template_fields ~w(key subject body)a
-
-  # The sections that are lists of items: the name in the payload, the name of
-  # one item in an error, and the natural key of an item.
-  @item_sections [
-    {"apps", :app, "slug"},
-    {"identity_providers", :identity_provider, "slug"},
-    {"webhook_endpoints", :webhook_endpoint, "url"},
-    {"email_templates", :email_template, "key"}
-  ]
 
   @forbidden_setting_keys Enum.map(Settings.forbidden_keys(), &Atom.to_string/1)
 
@@ -96,8 +89,8 @@ defmodule You.Config.Bundle do
   instance cannot safely apply.
 
   An app, a provider, a webhook endpoint or an email template that is not valid
-  refuses the full bundle, with `{:error, {:invalid, section, key, changeset}}`.
-  `section` is for example `:identity_provider`, and `key` is the natural key of
+  refuses the full bundle, with `{:error, {:invalid, item_type, key, changeset}}`.
+  `item_type` is for example `:identity_provider`, and `key` is the natural key of
   the item. If the import only skipped the item, the summary would show a
   success and the item would not exist.
 
@@ -110,21 +103,13 @@ defmodule You.Config.Bundle do
     with :ok <- validate_payload(payload) do
       result =
         Repo.transaction(fn ->
-          applied = Enum.map(payload["apps"] || [], &apply_app!/1)
-
-          summary = %{
-            apps: length(applied),
-            rotate_secrets: rotate_secrets(applied),
-            identity_providers: apply_items!(payload, :identity_provider),
-            webhook_endpoints: apply_items!(payload, :webhook_endpoint),
-            email_templates: apply_items!(payload, :email_template)
-          }
+          {summary, app_changes} = write_items!(payload)
 
           # Last: `Settings.set/2` refreshes the settings cache at once, and a
           # rollback of an item cannot undo that.
-          summary = Map.put(summary, :settings, apply_settings(payload["settings"] || %{}))
+          settings = apply_settings(payload["settings"] || %{})
 
-          {summary, for({_app, _secret, change} <- applied, do: change)}
+          {Map.put(summary, :settings, settings), app_changes}
         end)
 
       with {:ok, {summary, app_changes}} <- result do
@@ -140,19 +125,18 @@ defmodule You.Config.Bundle do
 
   @doc """
   Reports what `import/1` would actually change, computed against current
-  state, without writing anything.
+  state. It writes the items in a transaction and rolls back, so it refuses each
+  item that `import/1` refuses, and nothing stays.
 
   Counting sections tells an operator nothing a hostile bundle can't fake —
   the point is to surface *values*: which settings differ (old → new, with
   secrets masked rather than hidden), which apps and identity providers are
   created or updated and where they point, and which instance-identity keys
   were present in the bundle and will be ignored.
-
-  Refuses an item that is not valid, the same as `import/1`. Only the import
-  finds a value that another app already uses, for example a `callback_url`.
   """
   def preview(%{"version" => version} = payload) when version <= @version do
-    with :ok <- validate_payload(payload) do
+    with :ok <- validate_payload(payload),
+         :ok <- dry_run(payload) do
       settings = payload["settings"] || %{}
       apps = payload["apps"] || []
       providers = payload["identity_providers"] || []
@@ -161,7 +145,7 @@ defmodule You.Config.Bundle do
       settings_diff = diff_settings(settings)
       apps_diff = Enum.map(apps, &app_diff/1)
       providers_diff = Enum.map(providers, &provider_diff/1)
-      endpoints_diff = Enum.map(endpoints, &endpoint_diff/1)
+      endpoints_diff = endpoints |> number_endpoints() |> Enum.map(&endpoint_diff/1)
       ignored_settings = ignored_identity_settings(settings)
 
       {:ok,
@@ -205,7 +189,7 @@ defmodule You.Config.Bundle do
   end
 
   defp export_endpoints do
-    Repo.all(from e in Endpoint, order_by: e.url)
+    Repo.all(from e in Endpoint, order_by: [e.url, e.id])
     |> Enum.map(&(&1 |> Map.take(@endpoint_fields) |> stringify()))
   end
 
@@ -255,51 +239,91 @@ defmodule You.Config.Bundle do
   defp rotate_secrets(applied),
     do: for({app, secret, _change} when is_binary(secret) <- applied, do: app.slug)
 
-  defp apply_app!(attrs) do
+  defp dry_run(payload) do
+    {:error, reason} =
+      Repo.transaction(fn ->
+        write_items!(payload)
+        Repo.rollback(:dry_run)
+      end)
+
+    if reason == :dry_run, do: :ok, else: {:error, reason}
+  end
+
+  # Writes the rows directly rather than through the contexts: each mutator of
+  # `You.Webhooks` reloads the dispatcher, and that must wait for the commit.
+  defp write_items!(payload) do
+    apps = Enum.map(payload["apps"] || [], &write_app!/1)
+
+    providers =
+      for attrs <- payload["identity_providers"] || [],
+          do: write!(:identity_provider, attrs["slug"], provider_changeset(attrs))
+
+    endpoints =
+      for {attrs, nth} <- number_endpoints(payload["webhook_endpoints"] || []),
+          do: write!(:webhook_endpoint, attrs["url"], endpoint_changeset(attrs, nth))
+
+    templates =
+      for attrs <- payload["email_templates"] || [] do
+        changeset = You.EmailTemplates.change_override(attrs["key"], attrs)
+        write!(:email_template, attrs["key"], changeset)
+      end
+
+    summary = %{
+      apps: length(apps),
+      rotate_secrets: rotate_secrets(apps),
+      identity_providers: length(providers),
+      webhook_endpoints: length(endpoints),
+      email_templates: length(templates)
+    }
+
+    {summary, for({_app, _secret, change} <- apps, do: change)}
+  end
+
+  defp write_app!(attrs) do
     case You.Admin.write_app(find(App, :slug, attrs) || %App{}, attrs) do
       {:ok, app, secret, change} -> {app, secret, change}
       {:error, changeset} -> Repo.rollback({:invalid, :app, attrs["slug"], changeset})
     end
   end
 
-  # Writes the rows directly rather than through the contexts: each mutator of
-  # `You.Webhooks` reloads the dispatcher, and that must wait for the commit.
-  defp apply_items!(payload, section) do
-    items = for {^section, _key, _attrs} = item <- items(payload), do: item
-    Enum.each(items, &apply_item!/1)
-    length(items)
-  end
-
-  defp apply_item!({section, key, attrs}) do
-    with {:error, changeset} <- section |> item_changeset(attrs) |> Repo.insert_or_update(),
-         do: Repo.rollback({:invalid, section, key, changeset})
-  end
-
-  defp items(payload) do
-    for {list, section, key} <- @item_sections, attrs <- payload[list] || [] do
-      {section, attrs[key], attrs}
+  defp write!(item_type, key, changeset) do
+    case Repo.insert_or_update(changeset) do
+      {:ok, item} -> item
+      {:error, changeset} -> Repo.rollback({:invalid, item_type, key, changeset})
     end
   end
 
-  defp item_changeset(:app, attrs),
-    do: App.changeset(find(App, :slug, attrs) || %App{}, attrs)
-
-  defp item_changeset(:identity_provider, attrs) do
+  defp provider_changeset(attrs) do
     (find(IdentityProvider, :slug, attrs) || %IdentityProvider{})
     |> IdentityProvider.changeset(attrs)
   end
 
-  defp item_changeset(:webhook_endpoint, attrs),
-    do: Endpoint.changeset(find(Endpoint, :url, attrs) || %Endpoint{}, attrs)
-
-  defp item_changeset(:email_template, attrs),
-    do: You.EmailTemplates.change_override(attrs["key"], attrs)
+  defp endpoint_changeset(attrs, nth),
+    do: Endpoint.changeset(find_endpoint(attrs, nth) || %Endpoint{}, attrs)
 
   defp find(schema, field, attrs) do
     case attrs[Atom.to_string(field)] do
       value when is_binary(value) -> Repo.get_by(schema, [{field, value}])
       _ -> nil
     end
+  end
+
+  # A url is not unique, so `nth` (from 0) selects the row of a url.
+  defp find_endpoint(%{"url" => url}, nth) when is_binary(url) do
+    Repo.one(from e in Endpoint, where: e.url == ^url, order_by: e.id, offset: ^nth, limit: 1)
+  end
+
+  defp find_endpoint(_attrs, _nth), do: nil
+
+  # Gives each endpoint its position among the endpoints with the same url.
+  defp number_endpoints(endpoints) do
+    {numbered, _seen} =
+      Enum.map_reduce(endpoints, %{}, fn attrs, seen ->
+        nth = Map.get(seen, attrs["url"], 0)
+        {{attrs, nth}, Map.put(seen, attrs["url"], nth + 1)}
+      end)
+
+    numbered
   end
 
   defp stringify(map) do
@@ -350,9 +374,11 @@ defmodule You.Config.Bundle do
   end
 
   defp app_diff(attrs) do
-    first_party? = truthy?(Map.get(attrs, "first_party", false))
+    app = find(App, :slug, attrs)
+    # The cast value, the same as in the import: "1" is true too.
+    first_party? = Ecto.Changeset.get_field(App.changeset(app || %App{}, attrs), :first_party)
 
-    case find(App, :slug, attrs) do
+    case app do
       nil ->
         # A new web app gets a client secret that no one knows until an
         # admin rotates it.
@@ -376,7 +402,6 @@ defmodule You.Config.Bundle do
           |> loopback_callback(app)
 
         changed? = fields_changed?(attrs, app, @app_fields)
-        first_party? = truthy?(Map.get(attrs, "first_party", app.first_party))
         deletes_secret? = deletes_secret?(attrs, app)
         creates_secret? = creates_secret?(attrs, app)
 
@@ -428,10 +453,10 @@ defmodule You.Config.Bundle do
   end
 
   defp provider_diff(attrs) do
-    case Repo.get_by(IdentityProvider, slug: attrs["slug"]) do
-      nil ->
-        enabled? = truthy?(Map.get(attrs, "enabled", true))
+    enabled? = attrs |> provider_changeset() |> Ecto.Changeset.get_field(:enabled)
 
+    case find(IdentityProvider, :slug, attrs) do
+      nil ->
         %{
           action: :create,
           slug: attrs["slug"],
@@ -448,8 +473,6 @@ defmodule You.Config.Bundle do
         changed? =
           fields_changed?(attrs, provider, @provider_fields -- [:slug]) or secret_changed?
 
-        enabled? = truthy?(Map.get(attrs, "enabled", provider.enabled))
-
         %{
           action: if(changed?, do: :update, else: :unchanged),
           slug: attrs["slug"],
@@ -462,8 +485,8 @@ defmodule You.Config.Bundle do
     end
   end
 
-  defp endpoint_diff(attrs) do
-    case Repo.get_by(Endpoint, url: attrs["url"]) do
+  defp endpoint_diff({attrs, nth}) do
+    case find_endpoint(attrs, nth) do
       nil ->
         %{action: :create, url: attrs["url"]}
 
@@ -503,10 +526,6 @@ defmodule You.Config.Bundle do
       end
   end
 
-  defp truthy?(true), do: true
-  defp truthy?("true"), do: true
-  defp truthy?(_), do: false
-
   defp present?(value) when is_binary(value), do: value != ""
   defp present?(_), do: false
 
@@ -514,17 +533,9 @@ defmodule You.Config.Bundle do
     with :ok <- validate_settings_shape(payload["settings"]),
          :ok <- validate_list_shape(payload["apps"]),
          :ok <- validate_list_shape(payload["identity_providers"]),
-         :ok <- validate_list_shape(payload["webhook_endpoints"]),
-         :ok <- validate_list_shape(payload["email_templates"]) do
-      validate_items(payload)
+         :ok <- validate_list_shape(payload["webhook_endpoints"]) do
+      validate_list_shape(payload["email_templates"])
     end
-  end
-
-  defp validate_items(payload) do
-    Enum.find_value(items(payload), :ok, fn {section, key, attrs} ->
-      changeset = item_changeset(section, attrs)
-      if not changeset.valid?, do: {:error, {:invalid, section, key, changeset}}
-    end)
   end
 
   defp validate_settings_shape(nil), do: :ok
