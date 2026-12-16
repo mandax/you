@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.6.1](https://github.com/mandax/you/compare/v0.6.0...v0.6.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* store the app of a token by its id, not by its slug ([#189](https://github.com/mandax/you/issues/189)) ([#191](https://github.com/mandax/you/issues/191)) ([36506e0](https://github.com/mandax/you/commit/36506e068d8a082243fa2f57d4004683f495bb04))
+
 ## [0.6.0](https://github.com/mandax/you/compare/v0.5.0...v0.6.0) (2026-12-16)
 
 
