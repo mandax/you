@@ -649,7 +649,8 @@ defmodule YouWeb.OIDCControllerTest do
 
     test "a refresh token bound to app A is refused to app B", %{conn: conn, user: user} do
       {app, secret} = app_fixture()
-      refresh_token = Accounts.create_refresh_token(user, ["email"], "some-other-app")
+      {other, _other_secret} = app_fixture()
+      refresh_token = Accounts.create_refresh_token(user, ["email"], other.slug)
 
       conn =
         post(conn, ~p"/oauth/token",

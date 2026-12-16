@@ -597,12 +597,8 @@ defmodule You.Admin do
   def delete_app(%App{} = app) do
     {:ok, result} =
       Repo.transaction(fn ->
-        slug = stored_slug(app)
-
-        with {:ok, deleted} <- Repo.delete(app) do
-          You.Accounts.delete_app_tokens([slug])
-          {:ok, deleted}
-        end
+        You.Accounts.detach_app_sessions(app)
+        Repo.delete(app)
       end)
 
     # Only on success, matching every other mutator here. A failed delete that
@@ -646,27 +642,23 @@ defmodule You.Admin do
   # rollback: a refused changeset writes nothing, and an inner rollback in
   # the transaction of a bundle import would abort the whole import.
   #
-  # A save that changes the slug also deletes the tokens of the old and of the
-  # new slug: no app gets a token that a user gave to another app.
+  # A save that changes the slug also deletes the tokens of the app: a new slug
+  # is a new `client_id`.
   defp save_app(changeset, write) do
     {:ok, result} =
       Repo.transaction(fn ->
         old_slug = stored_slug(changeset.data)
 
         with {:ok, app} <- changeset |> validate_loopback_owner() |> write.() do
-          if Map.has_key?(changeset.changes, :slug), do: stop_slug_tokens(old_slug, app.slug)
+          if Map.has_key?(changeset.changes, :slug) and old_slug not in [nil, app.slug],
+            do: You.Accounts.delete_app_tokens(app)
+
           {:ok, app}
         end
       end)
 
     result
   end
-
-  defp stop_slug_tokens(slug, slug), do: :ok
-  defp stop_slug_tokens(nil, new_slug), do: You.Accounts.delete_app_tokens([new_slug])
-
-  defp stop_slug_tokens(old_slug, new_slug),
-    do: You.Accounts.delete_app_tokens([old_slug, new_slug])
 
   # From the row and not from the struct, which can be older than the last
   # slug change.
