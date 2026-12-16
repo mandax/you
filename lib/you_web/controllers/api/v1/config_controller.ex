@@ -40,8 +40,8 @@ defmodule YouWeb.API.V1.ConfigController do
   def export(conn, _params), do: error(conn, :unprocessable_entity, "password_required")
 
   @doc """
-  POST /api/v1/config/bundle/preview — reports what an import would change,
-  without writing anything.
+  POST /api/v1/config/bundle/preview — reports what an import would change, and
+  changes nothing.
 
   Body: `{"password": "…", "bundle": "<envelope>"}`.
   """

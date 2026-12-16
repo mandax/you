@@ -16,8 +16,8 @@ defmodule You.Config.Bundle do
   Import upserts by natural key — settings by key, apps by slug, providers by
   slug, webhooks by url, email templates by key — and never deletes. An instance
   that has diverged keeps whatever the bundle does not mention. Two webhooks can
-  have the same url: the second one in the bundle is the second one on the
-  instance.
+  have the same url: an import matches them by url and secret first, then by
+  their order.
   """
 
   alias You.Admin.App
@@ -145,7 +145,7 @@ defmodule You.Config.Bundle do
       settings_diff = diff_settings(settings)
       apps_diff = Enum.map(apps, &app_diff/1)
       providers_diff = Enum.map(providers, &provider_diff/1)
-      endpoints_diff = endpoints |> number_endpoints() |> Enum.map(&endpoint_diff/1)
+      endpoints_diff = endpoints |> pair_endpoints() |> Enum.map(&endpoint_diff/1)
       ignored_settings = ignored_identity_settings(settings)
 
       {:ok,
@@ -259,8 +259,10 @@ defmodule You.Config.Bundle do
           do: write!(:identity_provider, attrs["slug"], provider_changeset(attrs))
 
     endpoints =
-      for {attrs, nth} <- number_endpoints(payload["webhook_endpoints"] || []),
-          do: write!(:webhook_endpoint, attrs["url"], endpoint_changeset(attrs, nth))
+      for {attrs, row} <- pair_endpoints(payload["webhook_endpoints"] || []) do
+        changeset = Endpoint.changeset(row || %Endpoint{}, attrs)
+        write!(:webhook_endpoint, attrs["url"], changeset)
+      end
 
     templates =
       for attrs <- payload["email_templates"] || [] do
@@ -295,11 +297,8 @@ defmodule You.Config.Bundle do
 
   defp provider_changeset(attrs) do
     (find(IdentityProvider, :slug, attrs) || %IdentityProvider{})
-    |> IdentityProvider.changeset(attrs)
+    |> You.IdentityProviders.change_provider(attrs)
   end
-
-  defp endpoint_changeset(attrs, nth),
-    do: Endpoint.changeset(find_endpoint(attrs, nth) || %Endpoint{}, attrs)
 
   defp find(schema, field, attrs) do
     case attrs[Atom.to_string(field)] do
@@ -308,22 +307,29 @@ defmodule You.Config.Bundle do
     end
   end
 
-  # A url is not unique, so `nth` (from 0) selects the row of a url.
-  defp find_endpoint(%{"url" => url}, nth) when is_binary(url) do
-    Repo.one(from e in Endpoint, where: e.url == ^url, order_by: e.id, offset: ^nth, limit: 1)
-  end
+  # Gives each endpoint of the bundle its row, or nil for a new one. A url is not
+  # unique, so the secret selects the row first. An endpoint with a new secret
+  # then gets the first row of its url that no other endpoint has.
+  defp pair_endpoints(endpoints) do
+    rows = Repo.all(from e in Endpoint, order_by: e.id)
 
-  defp find_endpoint(_attrs, _nth), do: nil
-
-  # Gives each endpoint its position among the endpoints with the same url.
-  defp number_endpoints(endpoints) do
-    {numbered, _seen} =
-      Enum.map_reduce(endpoints, %{}, fn attrs, seen ->
-        nth = Map.get(seen, attrs["url"], 0)
-        {{attrs, nth}, Map.put(seen, attrs["url"], nth + 1)}
+    {pairs, rows} =
+      Enum.map_reduce(endpoints, rows, fn attrs, rows ->
+        take_row(attrs, rows, &(&1.url == attrs["url"] and &1.secret == attrs["secret"]))
       end)
 
-    numbered
+    {pairs, _rows} =
+      Enum.map_reduce(pairs, rows, fn
+        {attrs, nil}, rows -> take_row(attrs, rows, &(&1.url == attrs["url"]))
+        pair, rows -> {pair, rows}
+      end)
+
+    pairs
+  end
+
+  defp take_row(attrs, rows, match?) do
+    row = Enum.find(rows, match?)
+    {{attrs, row}, List.delete(rows, row)}
   end
 
   defp stringify(map) do
@@ -375,19 +381,20 @@ defmodule You.Config.Bundle do
 
   defp app_diff(attrs) do
     app = find(App, :slug, attrs)
-    # The cast value, the same as in the import: "1" is true too.
-    first_party? = Ecto.Changeset.get_field(App.changeset(app || %App{}, attrs), :first_party)
+    # The cast values, the same as in the import: "1" is true too.
+    changeset = App.changeset(app || %App{}, attrs)
+    first_party? = Ecto.Changeset.get_field(changeset, :first_party)
 
     case app do
       nil ->
         # A new web app gets a client secret that no one knows until an
         # admin rotates it.
-        creates_secret? = bundle_type(attrs, "web") == "web"
+        creates_secret? = Ecto.Changeset.get_field(changeset, :application_type) == :web
 
         %{
           action: :create,
           slug: attrs["slug"],
-          callback_url: attrs["callback_url"],
+          callback_url: Ecto.Changeset.get_field(changeset, :callback_url),
           first_party: first_party?,
           deletes_secret: false,
           creates_secret: creates_secret?,
@@ -485,8 +492,8 @@ defmodule You.Config.Bundle do
     end
   end
 
-  defp endpoint_diff({attrs, nth}) do
-    case find_endpoint(attrs, nth) do
+  defp endpoint_diff({attrs, row}) do
+    case row do
       nil ->
         %{action: :create, url: attrs["url"]}
 

@@ -51,7 +51,7 @@ defmodule You.Config.CLI do
   end
 
   @doc """
-  Reports what importing the bundle at `path` would change, without writing.
+  Reports what importing the bundle at `path` would change, and changes nothing.
 
   Returns `{:ok, preview}`; see `You.Config.Bundle.preview/1`.
   """

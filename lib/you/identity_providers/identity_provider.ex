@@ -33,7 +33,8 @@ defmodule You.IdentityProviders.IdentityProvider do
     timestamps()
   end
 
-  @max_sort_order 2_147_483_647
+  # An integer of 64 bits, which is the limit of SQLite.
+  @max_sort_order 9_223_372_036_854_775_807
 
   @doc """
   Builds a changeset for creating or updating a provider.
@@ -55,7 +56,6 @@ defmodule You.IdentityProviders.IdentityProvider do
       :sort_order
     ])
     |> validate_required([:slug, :display_name, :kind, :enabled, :sort_order])
-    # The table cannot hold an integer of more than 64 bits.
     |> validate_number(:sort_order,
       greater_than_or_equal_to: -@max_sort_order,
       less_than_or_equal_to: @max_sort_order

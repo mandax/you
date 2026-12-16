@@ -327,15 +327,18 @@ jq -n --arg p "$BUNDLE_PASSWORD" --rawfile b config.you-bundle \
 
 Reports what an import would change — which settings differ, which apps and
 providers are created or updated, and which instance-identity keys were
-present and will be ignored — without writing anything. A wrong password is
-`401 wrong_password`; a file that is not a bundle is `422 malformed`.
+present and will be ignored. The preview runs the import in a transaction and
+rolls it back, so nothing changes. A wrong password is `401 wrong_password`; a file that is not a bundle is `422 malformed`.
 
 ### Import
 
 Same body, `POST /api/v1/config/bundle/import`. Upserts by natural key
-(settings by key, apps by slug, providers by slug, webhooks by url) and never
-deletes: an instance that has diverged keeps whatever the bundle does not
+(settings by key, apps by slug, providers by slug, webhooks by url, email
+templates by key) and never deletes: an instance that has diverged keeps whatever the bundle does not
 mention. Applied in one transaction.
+
+Two webhooks can have the same url. The import then matches them by url and
+secret first, and then by their order in the bundle.
 
 An app, an identity provider, a webhook endpoint or an email template that is
 not valid refuses the full bundle, in the preview and in the import. The answer

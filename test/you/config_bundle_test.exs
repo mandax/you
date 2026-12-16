@@ -750,8 +750,17 @@ defmodule You.ConfigBundleTest do
       assert {:ok, %{webhook_endpoints: [%{action: :unchanged}, %{action: :unchanged}]}} =
                Bundle.preview(Bundle.export())
 
-      assert {:ok, %{webhook_endpoints: 2}} = Bundle.import(payload)
-      assert length(You.Webhooks.list_endpoints()) == 2
+      only_grant = %{payload | "webhook_endpoints" => [grant]}
+      assert {:ok, %{webhook_endpoints: 1}} = Bundle.import(only_grant)
+
+      assert [{"one", ["login:attempt"]}, {"two", ["consent:grant"]}] =
+               You.Webhooks.list_endpoints() |> Enum.map(&{&1.secret, &1.events}) |> Enum.sort()
+
+      rotated = %{payload | "webhook_endpoints" => [%{login | "secret" => "new"}, grant]}
+      assert {:ok, %{webhook_endpoints: 2}} = Bundle.import(rotated)
+
+      assert [{"new", ["login:attempt"]}, {"two", ["consent:grant"]}] =
+               You.Webhooks.list_endpoints() |> Enum.map(&{&1.secret, &1.events}) |> Enum.sort()
     end
 
     test "the preview shows the values that the import stores" do
@@ -759,12 +768,30 @@ defmodule You.ConfigBundleTest do
 
       payload = %{
         "version" => 1,
-        "apps" => [%{"slug" => "good", "first_party" => "1"}],
+        "apps" => [
+          %{"slug" => "good", "first_party" => "1"},
+          %{
+            "slug" => "cli",
+            "name" => "CLI",
+            "callback_url" => "http://127.0.0.1:8080/cb",
+            "application_type" => "native"
+          },
+          %{
+            "slug" => "blank",
+            "name" => "Blank",
+            "callback_url" => "https://blank.example.com/cb",
+            "application_type" => " "
+          }
+        ],
         "identity_providers" => [Map.put(@provider, "enabled", "1")]
       }
 
-      assert {:ok, %{apps: [app], identity_providers: [provider]}} = Bundle.preview(payload)
+      assert {:ok, %{apps: [app, cli, blank], identity_providers: [provider]}} =
+               Bundle.preview(payload)
+
       assert %{first_party: true, privileged?: true} = app
+      assert %{callback_url: "http://127.0.0.1/cb", creates_secret: false} = cli
+      assert %{creates_secret: true, privileged?: true} = blank
       assert %{enabled: true, privileged?: true} = provider
       assert Admin.get_app_by_slug("good").first_party == false
     end
