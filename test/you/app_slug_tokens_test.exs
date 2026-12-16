@@ -94,12 +94,13 @@ defmodule You.AppSlugTokensTest do
     refute Repo.exists?(from t in UserToken, where: t.context in ["refresh", "oauth_code"])
   end
 
-  test "a client that names no app does not use up a code with no app", %{user: user} do
+  test "a code with no app is refused with and without a client", %{user: user} do
     {:ok, code} = Accounts.generate_auth_code(user, ["email"])
-    consume = &Accounts.consume_auth_code(code, nil, client_authenticated: true, client_id: &1)
 
-    assert consume.("no-app") == {:error, :client_mismatch}
-    assert {:ok, _, ["email"], nil} = consume.("old-slug")
+    for client <- [[], [client_id: "old-slug"], [client_id: "no-app"]] do
+      opts = [client_authenticated: true] ++ client
+      assert Accounts.consume_auth_code(code, nil, opts) == {:error, :no_app}
+    end
   end
 
   test "a new app does not get the tokens and the codes of an earlier app on its slug", %{

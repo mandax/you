@@ -217,17 +217,6 @@ defmodule You.IAM.Server do
 
     result =
       case Accounts.redeem_grant(redeem, &issue_exchange_token/3) do
-        # A code with no app would mint a refresh token with no app, which
-        # no HTTP client can use. Each flow that mints a code names its app.
-        {:ok, _user, _scopes, nil, _refresh} ->
-          :telemetry.execute(
-            [:you, :audit, :token, :exchange],
-            %{},
-            %{result: :failure, reason: :no_app}
-          )
-
-          {:error, :no_app}
-
         {:ok, user, scopes, app_slug, refresh} ->
           :telemetry.execute(
             [:you, :audit, :token, :exchange],

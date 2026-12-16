@@ -329,6 +329,28 @@ defmodule YouWeb.OIDCControllerTest do
       assert %{"error" => "invalid_grant"} = json_response(conn, 400)
     end
 
+    test "a code with no app is refused to each client, with its secret and with PKCE", %{
+      conn: conn,
+      user: user,
+      app: app,
+      secret: secret
+    } do
+      {verifier, challenge} = pkce_pair()
+      {:ok, plain} = Accounts.generate_auth_code(user, ["email"])
+      {:ok, bound} = Accounts.generate_auth_code(user, ["email"], challenge)
+
+      for params <- [
+            %{code: plain, client_secret: secret},
+            %{code: bound, client_secret: secret, code_verifier: verifier},
+            %{code: bound, code_verifier: verifier}
+          ] do
+        resp = post(conn, ~p"/oauth/token", Map.put(params, :client_id, app.slug))
+        assert %{"error" => "invalid_grant"} = json_response(resp, 400)
+      end
+
+      refute You.Repo.get_by(You.Accounts.UserToken, user_id: user.id, context: "refresh")
+    end
+
     test "returns invalid_grant for an invalid auth code", %{
       conn: conn,
       app: app,
