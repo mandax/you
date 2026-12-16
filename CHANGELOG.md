@@ -1,7 +1,8 @@
 # Changelog
 
 Notable changes per release, with anything that needs operator action called
-out first. The GitHub [Releases](https://github.com/mandax/you/releases) page
+out first: under "Requires your attention" to 0.5.0, and under "⚠ BREAKING
+CHANGES" after it. The GitHub [Releases](https://github.com/mandax/you/releases) page
 carries the same notes in fuller prose; this file exists so they travel with
 the source, including into an air-gapped checkout.
 

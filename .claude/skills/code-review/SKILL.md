@@ -151,8 +151,8 @@ finding now. Do not ask for approval.
   agent built the branch in this session, resume that agent with SendMessage
   and give it the list. Otherwise start one background agent with the list.
 - Each fix: a test that fails before the fix, where possible.
-- Small commits in the repo style: one plain imperative sentence, no
-  Conventional Commit prefix, no `Co-Authored-By` trailer and no "Generated
+- Small commits in the repo style: one plain imperative sentence, a
+  Conventional Commit prefix is optional, no `Co-Authored-By` trailer and no "Generated
   with Claude Code" line.
 - One heavy build at a time. No clean-state runs. `mix precommit` and CI are
   the clean-state evidence.

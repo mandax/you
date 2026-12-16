@@ -10,21 +10,21 @@ overrides the smell baseline.
   `_Avoid_` line is a `judgement` finding. Admin and Operator are different
   people; a mix-up in code, docs or copy is a `hard` finding.
 - Git rules: work on a branch and open a PR against `main` (no direct push
-  to `main`). Commit and PR titles are one plain imperative sentence with
-  the issue numbers at the end, no Conventional Commit prefix, no co-author
+  to `main`). A PR title is a Conventional Commit with the issue numbers at
+  the end, because release-please reads it (`docs/ops/release.md`). A commit
+  title is one plain imperative sentence, and its prefix is optional. No co-author
   trailer. PR body with the `pr` skill.
 - Project rules:
   - SQLite only. A change that adds a Postgres or MySQL path, adapter or
     query is a `hard` finding.
   - An env var lives in all of its homes: `.env.example`, the
     `services.you.environment` allowlist in `docker-compose.yml`, the table
-    in `docs/ops/deploy.md`, the table in `docs/ops/docker.md`, and a
-    `CHANGELOG.md` entry. A value that a login depends on is
+    in `docs/ops/deploy.md`, and the table in `docs/ops/docker.md`. A value that a login depends on is
     environment-only: it goes in `Settings.forbidden_keys/0` and the boot
     validates it. Each missing home is a `hard` finding.
-  - A change that needs Operator action has a `CHANGELOG.md` entry under
-    "Unreleased", under "Requires your attention" when the Operator must
-    act.
+  - A change that needs Operator action has a `!` in the PR title and a
+    `BREAKING CHANGE:` text in the PR body (`docs/ops/release.md`).
+    release-please writes `CHANGELOG.md`; a PR does not edit it.
   - A security default is the safe one (deny, distrust, off). A default that
     trusts client input is a `hard` finding.
   - Idiomatic is a MUST. Each choice uses the standard way of its ecosystem
