@@ -226,6 +226,12 @@ bin/you eval 'You.Release.migrate()'
 Run migrations after every upgrade, before (or as part of) starting the new
 version. `bootstrap_admin/2` also runs migrations.
 
+### Return to version 0.6.0
+
+Version 0.6.0 runs on a database with the migration `20261216161829`, so do not
+undo it. A refresh token or a code that version 0.6.0 makes on that database
+stops after the next upgrade, and its user signs in again.
+
 ### Logs
 
 The release logs to stdout; collect it with your container runtime or process

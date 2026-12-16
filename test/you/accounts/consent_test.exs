@@ -98,6 +98,14 @@ defmodule You.Accounts.ConsentTest do
   describe "redeem_grant/2" do
     test "a failed token issue does not use up the code" do
       user = AccountsFixtures.user_fixture()
+
+      {:ok, _app, _secret} =
+        Admin.create_app(%{
+          slug: "myapp",
+          name: "Myapp",
+          callback_url: "https://myapp.example.com/auth/callback"
+        })
+
       {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, "myapp")
       redeem = fn -> Accounts.consume_auth_code(code, nil, client_authenticated: true) end
 
@@ -139,6 +147,13 @@ defmodule You.Accounts.ConsentTest do
     } do
       other_user = AccountsFixtures.user_fixture()
       {:ok, _} = Accounts.record_consent(user, app, ["email"])
+
+      {:ok, _app, _secret} =
+        Admin.create_app(%{
+          slug: "other",
+          name: "Other",
+          callback_url: "https://other.example.com/auth/callback"
+        })
 
       refresh = Accounts.create_refresh_token(user, ["email"], app.slug, :confidential)
       {:ok, code} = Accounts.generate_auth_code(user, ["email"], nil, app.slug)

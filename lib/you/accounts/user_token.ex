@@ -26,6 +26,9 @@ defmodule You.Accounts.UserToken do
     field :authenticated_at, :utc_datetime
     field :meta, :string
     belongs_to :user, You.Accounts.User
+    # The app that a refresh token or a code belongs to, or the app whose login
+    # flow created a session. See `legacy_app_meta/2` for the slug in `meta`.
+    belongs_to :app, You.Admin.App
 
     timestamps(type: :utc_datetime, updated_at: false)
   end
@@ -49,7 +52,7 @@ defmodule You.Accounts.UserToken do
   and devices in the UI and allow users to explicitly expire any
   session they deem invalid.
   """
-  def build_session_token(user, app_slug \\ nil) do
+  def build_session_token(user, app \\ nil) do
     token = :crypto.strong_rand_bytes(@rand_size)
     dt = user.authenticated_at || DateTime.utc_now(:second)
 
@@ -59,17 +62,23 @@ defmodule You.Accounts.UserToken do
        context: "session",
        user_id: user.id,
        authenticated_at: dt,
-       meta: session_meta(app_slug)
+       meta: session_meta(app),
+       app_id: app && app.id
      }}
   end
 
-  # The app whose login flow created this session, so the account page can say
-  # what a session is for. A session is still one browser cookie shared across
-  # every app — this records where the user came in, not what it grants.
-  defp session_meta(app_slug) when is_binary(app_slug) and app_slug != "",
-    do: Jason.encode!(%{"app" => app_slug})
+  @doc """
+  The `meta` of a session of `app`: only the slug. See `legacy_app_meta/2`.
+  """
+  def session_meta(nil), do: nil
+  def session_meta(app), do: %{} |> legacy_app_meta(app) |> Jason.encode!()
 
-  defp session_meta(_app_slug), do: nil
+  # `app_id` names the app. The slug stays in `meta` only for the version from
+  # before `app_id`, which can run on the same database during a deploy or after
+  # a return to it. With no slug, it reads the token as one with no app. This
+  # version never takes the app from `meta`. A later release removes the slug.
+  defp legacy_app_meta(meta, nil), do: meta
+  defp legacy_app_meta(meta, app), do: Map.put(meta, "app", app.slug)
 
   @doc """
   Checks if the token is valid and returns its underlying lookup query.
@@ -193,26 +202,26 @@ defmodule You.Accounts.UserToken do
   end
 
   @doc false
-  def build_auth_token(user, scopes \\ nil, code_challenge \\ nil, app_slug \\ nil) do
+  def build_auth_token(user, scopes \\ nil, code_challenge \\ nil, app \\ nil) do
     case build_hashed_token(user, "oauth_code", user.email) do
       {token, user_token} ->
-        {token, %{user_token | meta: encode_meta(scopes, code_challenge, app_slug)}}
+        meta = encode_meta(scopes, code_challenge, app)
+        {token, %{user_token | meta: meta, app_id: app && app.id}}
 
       other ->
         other
     end
   end
 
-  # Auth-code metadata is a JSON blob carrying the granted scopes, the app the
-  # code was issued for (when known), and, for PKCE, the code_challenge to
-  # verify against at exchange time.
+  # Auth-code metadata is a JSON blob carrying the granted scopes and, for
+  # PKCE, the code_challenge to verify against at exchange time.
   defp encode_meta(nil, nil, nil), do: nil
 
-  defp encode_meta(scopes, code_challenge, app_slug) do
+  defp encode_meta(scopes, code_challenge, app) do
     %{}
     |> maybe_put("scopes", scopes)
     |> maybe_put("code_challenge", code_challenge)
-    |> maybe_put("app", app_slug)
+    |> legacy_app_meta(app)
     |> Jason.encode!()
   end
 
@@ -225,13 +234,13 @@ defmodule You.Accounts.UserToken do
   Builds a refresh token (hashed at rest) carrying the granted scopes, so a new
   JWT can be minted for the same scopes without re-running the login flow.
   """
-  def build_refresh_token(user, scopes, app_slug \\ nil, client_auth \\ nil, app_type \\ nil) do
+  def build_refresh_token(user, scopes, app \\ nil, client_auth \\ nil, app_type \\ nil) do
     {token, user_token} = build_hashed_token(user, "refresh", user.email)
 
     meta =
       %{}
       |> maybe_put("scopes", scopes)
-      |> maybe_put("app", app_slug)
+      |> legacy_app_meta(app)
       |> maybe_put("client_auth", client_auth && Atom.to_string(client_auth))
       |> maybe_put("app_type", app_type)
       |> case do
@@ -239,7 +248,7 @@ defmodule You.Accounts.UserToken do
         map -> Jason.encode!(map)
       end
 
-    {token, %{user_token | meta: meta}}
+    {token, %{user_token | meta: meta, app_id: app && app.id}}
   end
 
   @doc "Lookup query for a valid (non-expired) refresh token. `{:ok, query}` or `:error`."
@@ -252,7 +261,9 @@ defmodule You.Accounts.UserToken do
         query =
           from token in by_token_and_context_query(hashed_token, "refresh"),
             join: user in assoc(token, :user),
+            left_join: app in assoc(token, :app),
             where: token.inserted_at > ^threshold,
+            preload: [app: app],
             select: {user, token}
 
         {:ok, query}
@@ -263,30 +274,18 @@ defmodule You.Accounts.UserToken do
   end
 
   @doc """
-  The refresh tokens and unused authorization codes of `user` that name the app
-  `app_slug` in their metadata.
-  """
-  def app_tokens_query(user, app_slug) do
-    from t in app_tokens_query([app_slug]), where: t.user_id == ^user.id
-  end
+  The refresh tokens and unused authorization codes of all users for the app.
 
-  @doc """
-  The refresh tokens and unused authorization codes of all users that name one
-  of the apps `app_slugs` in their metadata.
+  It also finds the rows that a version from before `app_id` made: they name
+  the app only by `slug`, in `meta`. This version refuses them, but the earlier
+  version accepts them, so they must end with the other tokens of the app.
   """
-  def app_tokens_query(app_slugs) when is_list(app_slugs) do
+  def app_tokens_query(app_id, slug) do
     from t in UserToken,
+      where: t.context in ["refresh", "oauth_code"],
       where:
-        t.context in ["refresh", "oauth_code"] and
-          fragment("json_extract(?, '$.app')", t.meta) in ^app_slugs
-  end
-
-  @doc "The sessions of all users that name one of the apps `app_slugs` in their metadata."
-  def app_sessions_query(app_slugs) when is_list(app_slugs) do
-    from t in UserToken,
-      where:
-        t.context == "session" and
-          fragment("json_extract(?, '$.app')", t.meta) in ^app_slugs
+        t.app_id == ^app_id or
+          (is_nil(t.app_id) and fragment("json_extract(?, '$.app')", t.meta) == ^slug)
   end
 
   @doc """
@@ -306,7 +305,9 @@ defmodule You.Accounts.UserToken do
         query =
           from token in by_token_and_context_query(hashed_token, "oauth_code"),
             join: user in assoc(token, :user),
+            left_join: app in assoc(token, :app),
             where: token.inserted_at > ^threshold,
+            preload: [app: app],
             select: {user, token}
 
         {:ok, query}

@@ -246,9 +246,15 @@ defmodule You.Accounts do
 
   @doc """
   Generates a session token.
+
+  `app_slug` names the app whose login flow creates the session, so the account
+  page can say what the session is for. A session is still one browser cookie
+  for every app: the app is a label, not a grant. Thus a slug that names no app
+  gives a session with no app.
   """
   def generate_user_session_token(user, app_slug \\ nil) do
-    {token, user_token} = UserToken.build_session_token(user, app_slug)
+    app = app_slug && You.Admin.get_app_by_slug(app_slug)
+    {token, user_token} = UserToken.build_session_token(user, app)
     Repo.insert!(user_token)
     token
   end
@@ -405,14 +411,12 @@ defmodule You.Accounts do
     threshold =
       DateTime.add(DateTime.utc_now(), -You.Settings.get(:session_expiry_hours) * 3600, :second)
 
-    sessions =
-      Repo.all(
-        from t in UserToken,
-          where: t.user_id == ^user_id and t.context == "session" and t.inserted_at > ^threshold,
-          order_by: [desc: t.inserted_at]
-      )
-
-    attach_session_apps(sessions)
+    Repo.all(
+      from t in UserToken,
+        where: t.user_id == ^user_id and t.context == "session" and t.inserted_at > ^threshold,
+        order_by: [desc: t.inserted_at],
+        preload: [:app]
+    )
   end
 
   @doc """
@@ -431,39 +435,6 @@ defmodule You.Accounts do
       {app, _sessions} -> {0, app.name}
     end)
   end
-
-  # One query for every app named across the sessions, rather than one per
-  # session. An app deleted since the session was created resolves to nil, the
-  # same as a session that never carried one.
-  defp attach_session_apps(sessions) do
-    slugs =
-      sessions
-      |> Enum.map(&session_app_slug/1)
-      |> Enum.reject(&is_nil/1)
-      |> Enum.uniq()
-
-    apps =
-      case slugs do
-        [] ->
-          %{}
-
-        slugs ->
-          Map.new(Repo.all(from a in You.Admin.App, where: a.slug in ^slugs), &{&1.slug, &1})
-      end
-
-    Enum.map(sessions, fn session ->
-      Map.put(session, :app, Map.get(apps, session_app_slug(session)))
-    end)
-  end
-
-  defp session_app_slug(%{meta: meta}) when is_binary(meta) do
-    case Jason.decode(meta) do
-      {:ok, %{"app" => slug}} when is_binary(slug) -> slug
-      _ -> nil
-    end
-  end
-
-  defp session_app_slug(_session), do: nil
 
   @doc """
   Revokes one of the user's sessions by token id. Scoped to the user, so a user
@@ -501,10 +472,12 @@ defmodule You.Accounts do
   bind the code to a PKCE verifier that must be presented at exchange time.
 
   Pass `app_slug` when the code is issued for a known app; it is returned by
-  `consume_auth_code/2` and drives per-app role claims in the issued JWT.
+  `consume_auth_code/2` and drives per-app role claims in the issued JWT. A slug
+  that names no app raises: the code must never become a code with no app.
   """
   def generate_auth_code(%User{} = user, scopes \\ nil, code_challenge \\ nil, app_slug \\ nil) do
-    {code, user_token} = UserToken.build_auth_token(user, scopes, code_challenge, app_slug)
+    app = app_slug && You.Admin.get_app_by_slug!(app_slug)
+    {code, user_token} = UserToken.build_auth_token(user, scopes, code_challenge, app)
     Repo.insert!(user_token)
     {:ok, code}
   end
@@ -532,7 +505,11 @@ defmodule You.Accounts do
 
   With the `:client_id` option, the code must belong to that client (or to
   no app) before You uses it up: a code that another client presents stays
-  valid for its own app, and the result is `{:error, :client_mismatch}`.
+  valid for its own app, and the result is `{:error, :client_mismatch}`. A
+  client that names no app gets the same result.
+
+  A code that names its app only in `meta` is from a version before `app_id`.
+  You refuses it and does not use it up: the result is `{:error, :not_found}`.
 
   Returns `{:ok, user, scopes, app_slug}`, `{:error, :invalid_grant}` (PKCE
   failure), `{:error, :invalid_client}` (neither proof presented),
@@ -545,11 +522,13 @@ defmodule You.Accounts do
            UserToken.verify_auth_code_query(code, You.Admin.max_code_expiry_minutes()),
          {user, token} <- Repo.one(query),
          meta = parse_meta(token.meta),
-         :ok <- code_issued_to(meta["app"], opts),
+         {:ok, app} <- token_app(token, meta),
+         app_slug = app_slug(app),
+         :ok <- code_issued_to(app_slug, opts),
          _ = Repo.delete!(token),
-         :ok <- code_fresh?(token, meta["app"]),
+         :ok <- code_fresh?(token, app_slug),
          :ok <- code_proof(meta["code_challenge"], code_verifier, authenticated?) do
-      {:ok, user, meta["scopes"] || ["email"], meta["app"]}
+      {:ok, user, meta["scopes"] || ["email"], app_slug}
     else
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
@@ -584,11 +563,15 @@ defmodule You.Accounts do
   defp code_issued_to(app_slug, opts) do
     case Keyword.fetch(opts, :client_id) do
       :error -> :ok
-      {:ok, _client_id} when is_nil(app_slug) -> :ok
+      {:ok, client_id} when is_nil(app_slug) -> known_client(client_id)
       {:ok, ^app_slug} -> :ok
       {:ok, _client_id} -> {:error, :client_mismatch}
     end
   end
+
+  # The refresh token of a code with no app goes to the app of the client.
+  defp known_client(client_id),
+    do: if(You.Admin.get_app_by_slug(client_id), do: :ok, else: {:error, :client_mismatch})
 
   defp code_fresh?(token, app_slug) do
     cutoff =
@@ -620,19 +603,34 @@ defmodule You.Accounts do
     Plug.Crypto.secure_compare(computed, challenge)
   end
 
-  @doc "Issues a refresh token for the user carrying the granted scopes and app."
+  @doc """
+  Issues a refresh token for the user carrying the granted scopes and app.
+
+  A slug that names no app raises: the in-process refresh accepts a token with
+  no app, so a wrong slug must never make one.
+  """
   def create_refresh_token(%User{} = user, scopes, app_slug \\ nil, client_auth \\ nil) do
-    app_type = if client_auth == :public, do: app_type(app_slug)
-    insert_refresh_token(user, scopes, app_slug, client_auth, app_type)
+    app = app_slug && You.Admin.get_app_by_slug!(app_slug)
+    app_type = if client_auth == :public and app, do: Atom.to_string(app.application_type)
+    insert_refresh_token(user, scopes, app, client_auth, app_type)
   end
 
-  defp insert_refresh_token(user, scopes, app_slug, client_auth, app_type) do
+  defp insert_refresh_token(user, scopes, app, client_auth, app_type) do
     {token, user_token} =
-      UserToken.build_refresh_token(user, scopes, app_slug, client_auth, app_type)
+      UserToken.build_refresh_token(user, scopes, app, client_auth, app_type)
 
     Repo.insert!(user_token)
     token
   end
+
+  # The app of a refresh token or a code, from `app_id`. A row with no `app_id`
+  # and a slug in `meta` is from a version before `app_id`: it has an app, so it
+  # must not pass as a token with no app.
+  defp token_app(%UserToken{app: nil}, %{"app" => _slug}), do: :unknown_app
+  defp token_app(%UserToken{app: app}, _meta), do: {:ok, app}
+
+  defp app_slug(nil), do: nil
+  defp app_slug(%You.Admin.App{slug: slug}), do: slug
 
   @doc """
   Rotates a refresh token: validates it, deletes it (single-use), and issues a
@@ -645,7 +643,7 @@ defmodule You.Accounts do
   use `rotate_refresh_token/2`, which refuses such a token.
   """
   def rotate_refresh_token(token) when is_binary(token) do
-    rotate_refresh_token_if(token, &keep_client/1)
+    rotate_refresh_token_if(token, &keep_client/2)
   end
 
   @doc """
@@ -668,15 +666,15 @@ defmodule You.Accounts do
   `{:error, :client_mismatch}`.
   """
   def rotate_refresh_token(token, client) when is_binary(token) do
-    rotate_refresh_token_if(token, &refresh_client(&1, client))
+    rotate_refresh_token_if(token, &refresh_client(&1, &2, client))
   end
 
-  # Decides a rotation for `client`. Returns the app, client_auth and
-  # app_type for the new token, from the check that allowed the rotation, or
-  # :deny. Thus a chain that started with no client_auth gets one at its
-  # first rotation by a known client.
-  defp refresh_client(meta, client) do
-    case {meta["app"], client} do
+  # Decides a rotation for `client`. Returns the client_auth and app_type for
+  # the new token, from the check that allowed the rotation, or :deny. Thus a
+  # chain that started with no client_auth gets one at its first rotation by a
+  # known client.
+  defp refresh_client(app, meta, client) do
+    case {app_slug(app), client} do
       # A token with no app (from before refresh tokens named their app)
       # names no client to compare, so no HTTP client gets it, also not one
       # that proves its secret: the user never chose that app. Only the
@@ -684,11 +682,11 @@ defmodule You.Accounts do
       {nil, _client} ->
         :deny
 
-      {app, {:confidential, app}} ->
-        {:allow, app, :confidential, nil}
+      {slug, {:confidential, slug}} ->
+        {:allow, :confidential, nil}
 
-      {app, {:public, app}} ->
-        if public_token?(meta, app), do: {:allow, app, :public, meta["app_type"]}, else: :deny
+      {slug, {:public, slug}} ->
+        if public_token?(meta, app), do: {:allow, :public, meta["app_type"]}, else: :deny
 
       _other ->
         :deny
@@ -699,9 +697,9 @@ defmodule You.Accounts do
   # acts as the confidential client. The new token keeps the app,
   # client_auth and app_type that the old one records, so a legacy chain
   # with no app stays unbound and works only in process.
-  defp keep_client(meta) do
+  defp keep_client(_app, meta) do
     client_auth = meta["client_auth"] && String.to_existing_atom(meta["client_auth"])
-    {:allow, meta["app"], client_auth, meta["app_type"]}
+    {:allow, client_auth, meta["app_type"]}
   end
 
   # Whether a token of `app` goes to a caller with `client_id` alone: only a
@@ -713,34 +711,32 @@ defmodule You.Accounts do
   # A public refresh token records the type of its app at the exchange. A
   # public refresh needs the same type now: an admin who changes a native app
   # to `web` (or the reverse) stops the public refresh of its old tokens.
-  defp public_app_type?(app_slug, meta) do
-    type = app_type(app_slug)
+  # The query reads the type in the transaction of the rotation.
+  defp public_app_type?(app, meta) do
+    type =
+      Repo.one(
+        from a in You.Admin.App,
+          where: a.id == ^app.id,
+          select: type(a.application_type, :string)
+      )
+
     not is_nil(type) and type == meta["app_type"]
-  end
-
-  defp app_type(nil), do: nil
-
-  defp app_type(app_slug) do
-    Repo.one(
-      from a in You.Admin.App,
-        where: a.slug == ^app_slug,
-        select: type(a.application_type, :string)
-    )
   end
 
   # The check and the delete are in one transaction, and the delete must
   # change one row. Thus two calls with the same token cannot both pass.
   defp rotate_refresh_token_if(token, decide) do
     with {:ok, query} <- UserToken.verify_refresh_token_query(token),
-         {user, old_token} <- Repo.one(query) do
-      meta = parse_meta(old_token.meta)
+         {user, old_token} <- Repo.one(query),
+         meta = parse_meta(old_token.meta),
+         {:ok, app} <- token_app(old_token, meta) do
       scopes = meta["scopes"] || ["email"]
 
       Repo.transaction(fn ->
-        with {:allow, app_slug, client_auth, app_type} <- decide.(meta),
+        with {:allow, client_auth, app_type} <- decide.(app, meta),
              {1, nil} <- Repo.delete_all(from(t in UserToken, where: t.id == ^old_token.id)) do
-          new_token = insert_refresh_token(user, scopes, app_slug, client_auth, app_type)
-          {user, scopes, new_token, app_slug}
+          new_token = insert_refresh_token(user, scopes, app, client_auth, app_type)
+          {user, scopes, new_token, app_slug(app)}
         else
           :deny -> Repo.rollback(:client_mismatch)
           _deleted -> Repo.rollback(:invalid)
@@ -765,13 +761,18 @@ defmodule You.Accounts do
       exchange. Never a token that needs the secret to refresh, never a
       token that records no `client_auth`, and never a token with no app.
 
+  A token from a version before `app_id` names its app only in `meta`. That slug
+  is its app here: only that client revokes it.
+
   An unknown, expired or foreign token changes nothing. Always returns `:ok`.
   """
   def revoke_refresh_token(token, client_id, kind)
       when is_binary(token) and is_binary(client_id) and kind in [:confidential, :public] do
     case fetch_refresh_token(token) do
       {user, %UserToken{} = user_token} ->
-        if revocable?(parse_meta(user_token.meta), client_id, kind),
+        meta = parse_meta(user_token.meta)
+
+        if revocable?(app_slug(user_token.app) || meta["app"], meta, client_id, kind),
           do: delete_refresh_token(user, user_token, client_id)
 
       nil ->
@@ -781,12 +782,12 @@ defmodule You.Accounts do
     :ok
   end
 
-  defp revocable?(meta, client_id, :confidential), do: meta["app"] in [client_id, nil]
+  defp revocable?(app_slug, _meta, client_id, :confidential), do: app_slug in [client_id, nil]
 
   # The app-type check of public_token?/2 is for refresh only: a revoke
   # gives the caller nothing, so a public token of its app is enough.
-  defp revocable?(meta, client_id, :public),
-    do: meta["app"] == client_id and meta["client_auth"] == "public"
+  defp revocable?(app_slug, meta, client_id, :public),
+    do: app_slug == client_id and meta["client_auth"] == "public"
 
   defp fetch_refresh_token(token) do
     case UserToken.verify_refresh_token_query(token) do
@@ -1182,7 +1183,10 @@ defmodule You.Accounts do
   defp delete_app_access(user, app) do
     {:ok, {count, scopes}} =
       Repo.transaction(fn ->
-        Repo.delete_all(UserToken.app_tokens_query(user, app.slug))
+        Repo.delete_all(
+          from t in UserToken.app_tokens_query(app.id, app.slug), where: t.user_id == ^user.id
+        )
+
         You.DeviceAuthorizations.delete_approved(user, app)
 
         Repo.delete_all(
@@ -1206,17 +1210,40 @@ defmodule You.Accounts do
 
   @doc """
   Deletes the refresh tokens and the unused authorization codes of all users
-  for the apps `app_slugs`. The sessions that name one of these apps stay, but
-  no longer name it.
+  for the app `app_id`, whose slug is or was `slug`.
 
-  `You.Admin` calls it when a slug leaves or joins an app. A token names its
-  app by the slug, so a later app with the same slug would own the token.
+  `You.Admin` calls it when it deletes the app and when the slug changes: a new
+  slug is a new `client_id`, so the users of the app sign in again.
   """
-  def delete_app_tokens(app_slugs) when is_list(app_slugs) do
-    {_count, nil} = Repo.delete_all(UserToken.app_tokens_query(app_slugs))
-    {_count, nil} = Repo.update_all(UserToken.app_sessions_query(app_slugs), set: [meta: nil])
+  def delete_app_tokens(app_id, slug) do
+    {_count, nil} = Repo.delete_all(UserToken.app_tokens_query(app_id, slug))
     :ok
   end
+
+  @doc """
+  Writes the current slug of `app` into the `meta` of its sessions, after a slug
+  change. Only a version from before `app_id` reads it.
+  """
+  def relabel_app_sessions(%You.Admin.App{} = app) do
+    {_count, nil} =
+      Repo.update_all(app_sessions_query(app), set: [meta: UserToken.session_meta(app)])
+
+    :ok
+  end
+
+  @doc """
+  Takes `app` off the sessions that its login flow created. They stay valid.
+
+  `You.Admin` calls it before it deletes the app, because the delete also
+  deletes each token that still names the app.
+  """
+  def detach_app_sessions(%You.Admin.App{} = app) do
+    {_count, nil} = Repo.update_all(app_sessions_query(app), set: [app_id: nil, meta: nil])
+    :ok
+  end
+
+  defp app_sessions_query(app),
+    do: from(t in UserToken, where: t.app_id == ^app.id and t.context == "session")
 
   @doc """
   Checks if a valid consent exists for the given user and app.

@@ -577,10 +577,12 @@ defmodule You.Admin do
   end
 
   @doc """
-  Counts the rows that cascade-delete along with the app: consents and role
-  assignments. Surfaced in the delete confirmation so an admin sees the
-  blast radius before confirming, since both tables `on_delete: :delete_all`
-  silently.
+  Counts the consents and the role assignments that go away with the app, for
+  the delete confirmation.
+
+  It does not count the other rows that go away with the app: the refresh
+  tokens, the unused authorization codes, the device authorizations and the
+  invitations.
   """
   def deletion_impact(%App{} = app) do
     %{
@@ -597,12 +599,9 @@ defmodule You.Admin do
   def delete_app(%App{} = app) do
     {:ok, result} =
       Repo.transaction(fn ->
-        slug = stored_slug(app)
-
-        with {:ok, deleted} <- Repo.delete(app) do
-          You.Accounts.delete_app_tokens([slug])
-          {:ok, deleted}
-        end
+        You.Accounts.delete_app_tokens(app.id, stored_slug(app))
+        You.Accounts.detach_app_sessions(app)
+        Repo.delete(app)
       end)
 
     # Only on success, matching every other mutator here. A failed delete that
@@ -646,27 +645,25 @@ defmodule You.Admin do
   # rollback: a refused changeset writes nothing, and an inner rollback in
   # the transaction of a bundle import would abort the whole import.
   #
-  # A save that changes the slug also deletes the tokens of the old and of the
-  # new slug: no app gets a token that a user gave to another app.
+  # A save that changes the slug also deletes the tokens of the app: a new slug
+  # is a new `client_id`.
   defp save_app(changeset, write) do
     {:ok, result} =
       Repo.transaction(fn ->
         old_slug = stored_slug(changeset.data)
 
         with {:ok, app} <- changeset |> validate_loopback_owner() |> write.() do
-          if Map.has_key?(changeset.changes, :slug), do: stop_slug_tokens(old_slug, app.slug)
+          if Map.has_key?(changeset.changes, :slug) and old_slug not in [nil, app.slug] do
+            You.Accounts.delete_app_tokens(app.id, old_slug)
+            You.Accounts.relabel_app_sessions(app)
+          end
+
           {:ok, app}
         end
       end)
 
     result
   end
-
-  defp stop_slug_tokens(slug, slug), do: :ok
-  defp stop_slug_tokens(nil, new_slug), do: You.Accounts.delete_app_tokens([new_slug])
-
-  defp stop_slug_tokens(old_slug, new_slug),
-    do: You.Accounts.delete_app_tokens([old_slug, new_slug])
 
   # From the row and not from the struct, which can be older than the last
   # slug change.
