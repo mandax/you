@@ -1,0 +1,26 @@
+name: PR title
+
+# The PR title becomes the commit on main (squash merge), and release-please
+# reads that commit. A title in another form gives no release.
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check for a Conventional Commit
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert'
+          if ! printf '%s' "$TITLE" | grep -Eq "^($types)(\([A-Za-z0-9/_,. -]+\))?!?: .+"; then
+            echo "The PR title must be '<type>(<scope>): <subject>', with the type first." >&2
+            echo "Types: $types" >&2
+            echo "Put the issue number at the end: 'feat(console): add a tab (#12)'." >&2
+            echo "For a revert: 'fix(<scope>): revert <what>', so that the revert gets a release." >&2
+            exit 1
+          fi

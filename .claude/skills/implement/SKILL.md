@@ -143,8 +143,8 @@ and CI result, and the review findings with their outcome.
 ## Rules
 
 - Write in ASD-STE100: commits, comments, PR body and the report.
-- Commit and PR titles: one plain imperative sentence, issue numbers at the
-  end. No Conventional Commit prefix. No `Co-Authored-By` trailer, no
+- Commit titles: one plain imperative sentence, issue numbers at the end. The
+  PR title is a Conventional Commit (see the `pr` skill). No `Co-Authored-By` trailer, no
   "Generated with" line.
 - Never commit or push to `main`. Never merge. A maintainer merges.
 - Idiomatic is a MUST. A deviation needs a hard reason in the PR.

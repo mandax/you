@@ -11,16 +11,18 @@ metadata:
 
 ## Title and first line
 
-- Title: one plain sentence in the imperative, with the issue numbers at the
-  end: `Trust X-Forwarded-For only as far as TRUSTED_PROXY_HOPS says (#141)`.
-  Do not use a Conventional Commit prefix.
+- Title: a Conventional Commit, one plain sentence in the imperative, with the
+  issue numbers at the end:
+  `fix: trust X-Forwarded-For only as far as TRUSTED_PROXY_HOPS says (#141)`.
+  release-please makes the version and the changelog from it
+  (`docs/ops/release.md`). `feat` and `fix` give a release.
 - First line of the body: `Closes #<n>.` for each issue that the PR closes.
   Then one sentence that gives the reason for the PR.
 - No "Generated with" line and no co-author line.
 - A change that needs Operator action (a new env var, a migration with a
-  maintenance window, a changed default) also gets a `CHANGELOG.md` entry
-  under "Unreleased". Put it under "Requires your attention" when an
-  Operator must act before or after the upgrade.
+  maintenance window, a changed default) has a `!` in its title and a
+  `BREAKING CHANGE:` text for the Operator in the body. Use the block in
+  `docs/ops/release.md`. Do not edit `CHANGELOG.md` by hand.
 - Do not put secrets, tokens, private hostnames, IP addresses or personal
   data in the body, the screenshots or the test output that you paste.
 

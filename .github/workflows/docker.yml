@@ -1,6 +1,21 @@
 name: Docker
 
 on:
+  # release.yml calls this workflow after a release PR.
+  workflow_call:
+    inputs:
+      tag:
+        description: "The tag of the release, vX.Y.Z"
+        required: true
+        type: string
+  # A publish by hand, when release.yml made the tag but did not publish it.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The tag of the release, vX.Y.Z"
+        required: true
+        type: string
+  # A tag that a person pushes.
   push:
     tags: ["v*"]
 
@@ -8,11 +23,16 @@ permissions:
   contents: write
   packages: write
 
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -27,10 +47,10 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=ref,event=tag
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=raw,value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{version}},value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.RELEASE_TAG }}
+            type=semver,pattern={{major}},value=${{ env.RELEASE_TAG }}
             type=raw,value=latest
 
       - name: Build and push
@@ -47,5 +67,5 @@ jobs:
       # new image after it is published, with the docker-compose.yml of the
       # same commit. A pre-release tag (v1.2.0-rc.1) does not move it.
       - name: Move the release branch to this tag
-        if: ${{ !contains(github.ref_name, '-') }}
+        if: ${{ !contains(env.RELEASE_TAG, '-') }}
         run: git push --force origin "HEAD:refs/heads/release"

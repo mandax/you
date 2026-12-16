@@ -1,0 +1,61 @@
+name: Release
+
+# release-please keeps one release PR, from the Conventional Commits on main.
+# A merge of the release PR makes the tag and the GitHub release, and then this
+# workflow tests and publishes the image. The runbook is docs/ops/release.md.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # The release and the next release PR are two jobs: an error in the release
+  # PR must not lose the outputs that start the publish.
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write # the labels of the release PR
+    outputs:
+      released: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          skip-github-pull-request: true
+
+  release-pr:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          skip-github-release: true
+
+  # A PR of GITHUB_TOKEN starts no workflow, so the release PR has no CI run.
+  test:
+    needs: release
+    if: needs.release.outputs.released == 'true'
+    uses: ./.github/workflows/ci.yml
+
+  # A tag of GITHUB_TOKEN starts no workflow, so this workflow calls the publish.
+  image:
+    needs: [release, test]
+    permissions:
+      contents: write # the `release` branch
+      packages: write
+    uses: ./.github/workflows/docker.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}

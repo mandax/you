@@ -136,6 +136,7 @@ headlessly at `/api/auth/*` (client_id + client_secret).
 - [Webhooks](docs/webhooks.md): signed outbound events (Stripe recipe included)
 - [Deployment](docs/ops/deploy.md): production deployment guide
 - [App hostnames](docs/ops/app-hostnames.md): why per-app login hostnames exist, and which decisions are the Operator's versus the Admin's
+- [Release](docs/ops/release.md): how a maintainer makes a release
 - [Changelog](CHANGELOG.md): what changed per release — **read this before upgrading**, some releases need operator action
 
 ## Domain Language
