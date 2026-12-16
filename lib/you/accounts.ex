@@ -564,9 +564,9 @@ defmodule You.Accounts do
   `You.DeviceAuthorizations.poll/2` do. `issue` gets the user, the scopes and
   the app slug, and inserts the refresh token.
 
-  Thus `revoke_app_access/2` finds either the unused grant or the new token,
-  and no token of that grant can appear after the revoke. An error from `redeem` does not
-  roll back, so a code that failed its check stays used up.
+  Thus `revoke_app_access/2` finds either the unused grant or the new token.
+  No token of that grant can appear after the revoke. An error from `redeem`
+  does not roll back, so a code that failed its check stays used up.
 
   Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`.
   """
@@ -1156,10 +1156,14 @@ defmodule You.Accounts do
   @doc """
   Revokes all access the user granted to a given app.
 
-  Deletes, in one transaction, the consent of the user for the app, the
-  refresh tokens and the unused authorization codes that name the app, and the
-  approved device requests. Other users and other
-  apps keep theirs, and the user stays signed in to You.
+  Deletes these grants of the user for the app, in one transaction:
+
+  - the consent
+  - the refresh tokens
+  - the unused authorization codes
+  - the approved device requests
+
+  Other users and other apps keep theirs. The user stays signed in to You.
 
   A JWT that the app already has stays valid until it expires: You keeps no
   list of the JWTs that it issued.

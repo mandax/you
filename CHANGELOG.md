@@ -28,11 +28,11 @@ of them at once.
   stays unused. Add `client_id` to the exchange request before you upgrade.
 - **The `launch_url` of an app must be an http(s) URL with a host**, the same
   as its `logo_url`, `tos_url` and `privacy_url`. You refuses another value in
-  the console and the API, a bundle import skips a new app that has one, and a
-  first boot with such a `SINGLE_APP_LAUNCH_URL` creates no app. An app that
-  already has one opens at the origin of its callback URL; a native app gets no
-  link. The host is a new condition for the other three URLs too. Correct the
-  values before you upgrade.
+  the console and the API. A bundle import and a first boot with such a
+  `SINGLE_APP_LAUNCH_URL` do not create the app. An app that already has one
+  opens at the origin of its callback URL; a native app gets no link. The host
+  is a new condition for the other three URLs too. Correct the values before
+  you upgrade.
 - **A build of main with native apps:** a native app's refresh token from
   the in-process exchange of such a build no longer refreshes with the
   `client_id` alone. Its users sign in again.
