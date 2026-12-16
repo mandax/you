@@ -411,7 +411,7 @@ defmodule YouWeb.OIDCController do
       :invalid_grant ->
         invalid_grant(conn, "PKCE verification failed.")
 
-      :not_found ->
+      reason when reason in [:not_found, :no_app] ->
         invalid_grant(conn, "The authorization code is invalid or has expired.")
     end
   end

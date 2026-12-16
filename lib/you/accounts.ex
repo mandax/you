@@ -472,8 +472,9 @@ defmodule You.Accounts do
   bind the code to a PKCE verifier that must be presented at exchange time.
 
   Pass `app_slug` when the code is issued for a known app; it is returned by
-  `consume_auth_code/2` and drives per-app role claims in the issued JWT. A slug
+  `consume_auth_code/3` and drives per-app role claims in the issued JWT. A slug
   that names no app raises: the code must never become a code with no app.
+  `consume_auth_code/3` refuses a code with no app.
   """
   def generate_auth_code(%User{} = user, scopes \\ nil, code_challenge \\ nil, app_slug \\ nil) do
     app = app_slug && You.Admin.get_app_by_slug!(app_slug)
@@ -495,25 +496,29 @@ defmodule You.Accounts do
       and passes `client_authenticated: true`.
 
   A code issued without a challenge is redeemable **only** by an authenticated
-  client. The code is single-use; it is always deleted once found, so a failed
-  verification cannot be retried — including when it turns out to be expired.
+  client. The code is single-use: You deletes it before it checks the expiry and
+  the proof, so a client cannot try a failed check again. Only the refusals below
+  that say so keep the code.
 
   How long a code lives is the issuing app's decision (`code_expiry_minutes`),
   which is not knowable until the code's metadata has been read. The lookup is
   therefore bounded by the longest expiry any app can pin, as an upper bound
   only, and the code is checked against its own app's expiry afterwards.
 
-  With the `:client_id` option, the code must belong to that client (or to
-  no app) before You uses it up: a code that another client presents stays
-  valid for its own app, and the result is `{:error, :client_mismatch}`. A
-  client that names no app gets the same result.
+  With the `:client_id` option, the code must belong to that client before You
+  uses it up: a code that another client presents stays valid for its own app,
+  and the result is `{:error, :client_mismatch}`.
+
+  A code with no app belongs to no client. You refuses it to each caller, also
+  with a correct secret or verifier, and does not use it up: the result is
+  `{:error, :no_app}`.
 
   A code that names its app only in `meta` is from a version before `app_id`.
   You refuses it and does not use it up: the result is `{:error, :not_found}`.
 
   Returns `{:ok, user, scopes, app_slug}`, `{:error, :invalid_grant}` (PKCE
   failure), `{:error, :invalid_client}` (neither proof presented),
-  `{:error, :client_mismatch}`, or `{:error, :not_found}`.
+  `{:error, :client_mismatch}`, `{:error, :no_app}`, or `{:error, :not_found}`.
   """
   def consume_auth_code(code, code_verifier \\ nil, opts \\ []) when is_binary(code) do
     authenticated? = Keyword.get(opts, :client_authenticated, false)
@@ -522,14 +527,14 @@ defmodule You.Accounts do
            UserToken.verify_auth_code_query(code, You.Admin.max_code_expiry_minutes()),
          {user, token} <- Repo.one(query),
          meta = parse_meta(token.meta),
-         {:ok, app} <- token_app(token, meta),
-         app_slug = app_slug(app),
+         {:ok, %You.Admin.App{slug: app_slug}} <- token_app(token, meta),
          :ok <- code_issued_to(app_slug, opts),
          _ = Repo.delete!(token),
          :ok <- code_fresh?(token, app_slug),
          :ok <- code_proof(meta["code_challenge"], code_verifier, authenticated?) do
       {:ok, user, meta["scopes"] || ["email"], app_slug}
     else
+      {:ok, nil} -> {:error, :no_app}
       {:error, reason} -> {:error, reason}
       _ -> {:error, :not_found}
     end
@@ -563,15 +568,10 @@ defmodule You.Accounts do
   defp code_issued_to(app_slug, opts) do
     case Keyword.fetch(opts, :client_id) do
       :error -> :ok
-      {:ok, client_id} when is_nil(app_slug) -> known_client(client_id)
       {:ok, ^app_slug} -> :ok
       {:ok, _client_id} -> {:error, :client_mismatch}
     end
   end
-
-  # The refresh token of a code with no app goes to the app of the client.
-  defp known_client(client_id),
-    do: if(You.Admin.get_app_by_slug(client_id), do: :ok, else: {:error, :client_mismatch})
 
   defp code_fresh?(token, app_slug) do
     cutoff =

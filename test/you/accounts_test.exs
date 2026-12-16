@@ -139,18 +139,29 @@ defmodule You.AccountsTest do
   end
 
   describe "auth_code" do
+    setup do
+      {:ok, _app, _secret} =
+        You.Admin.create_app(%{
+          slug: "shop",
+          name: "Shop",
+          callback_url: "https://shop.example.com/cb"
+        })
+
+      :ok
+    end
+
     test "generate_auth_code returns a code string" do
       user = AccountsFixtures.user_fixture()
-      assert {:ok, code} = Accounts.generate_auth_code(user)
+      assert {:ok, code} = Accounts.generate_auth_code(user, nil, nil, "shop")
       assert is_binary(code)
       assert byte_size(code) > 0
     end
 
     test "consume_auth_code returns user and scopes for valid code" do
       user = AccountsFixtures.user_fixture()
-      {:ok, code} = Accounts.generate_auth_code(user)
+      {:ok, code} = Accounts.generate_auth_code(user, nil, nil, "shop")
 
-      assert {:ok, consumed, scopes, _app} =
+      assert {:ok, consumed, scopes, "shop"} =
                Accounts.consume_auth_code(code, nil, client_authenticated: true)
 
       assert consumed.id == user.id
@@ -163,7 +174,7 @@ defmodule You.AccountsTest do
 
     test "consume_auth_code consumes the code so it cannot be reused" do
       user = AccountsFixtures.user_fixture()
-      {:ok, code} = Accounts.generate_auth_code(user)
+      {:ok, code} = Accounts.generate_auth_code(user, nil, nil, "shop")
       {:ok, _, _, _} = Accounts.consume_auth_code(code, nil, client_authenticated: true)
 
       assert {:error, :not_found} =
