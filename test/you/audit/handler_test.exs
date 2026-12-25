@@ -1,6 +1,8 @@
 defmodule You.Audit.HandlerTest do
   use ExUnit.Case, async: false
 
+  import ExUnit.CaptureLog
+
   alias You.Audit.Handler
 
   setup do
@@ -89,7 +91,7 @@ defmodule You.Audit.HandlerTest do
       tmp_dir
       |> File.ls!()
       |> Enum.flat_map(fn file ->
-        tmp_dir |> Path.join(file) |> File.read!() |> String.trim() |> String.split("\n")
+        tmp_dir |> Path.join(file) |> File.read!() |> String.split("\n", trim: true)
       end)
       |> Enum.map(&Jason.decode!/1)
       |> Enum.map(& &1["probe"])
@@ -97,6 +99,59 @@ defmodule You.Audit.HandlerTest do
 
     for event_name <- You.Webhooks.telemetry_events() do
       assert You.Webhooks.event_type(event_name) in written
+    end
+  end
+
+  test "keeps the audit on when one write fails", %{tmp_dir: tmp_dir} do
+    login = Path.join(tmp_dir, "login.jsonl")
+    File.rm!(login)
+    File.mkdir!(login)
+    email = "lost@example.com"
+
+    log =
+      capture_log(fn ->
+        :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{email: email})
+        :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{email: {email}})
+      end)
+
+    assert log =~ "lost login:attempt"
+    assert log =~ login
+    refute log =~ email
+
+    :telemetry.execute([:you, :audit, :user, :registered], %{}, %{user_id: "after"})
+    assert File.read!(Path.join(tmp_dir, "user.jsonl")) =~ ~s("user_id":"after")
+  end
+
+  describe "a folder that refuses a write" do
+    setup %{tmp_dir: tmp_dir, handler: handler} do
+      GenServer.stop(handler)
+      :telemetry.detach("you-audit-handler")
+      refused = Path.join(tmp_dir, "refused")
+      File.mkdir_p!(Path.join(refused, "login.jsonl"))
+      %{refused: refused, fallback: Path.join(tmp_dir, "fallback")}
+    end
+
+    test "sends the events to the fallback folder, with an error in the log", %{
+      refused: refused,
+      fallback: fallback
+    } do
+      log =
+        capture_log(fn ->
+          start_supervised!({Handler, log_dir: refused, fallback_log_dir: fallback})
+        end)
+
+      assert log =~ "could not write #{refused}/login.jsonl"
+      assert log =~ fallback
+
+      :telemetry.execute([:you, :audit, :user, :registered], %{}, %{user_id: "fallback"})
+      assert File.read!(Path.join(fallback, "user.jsonl")) =~ ~s("user_id":"fallback")
+    end
+
+    test "stops the boot when there is no fallback", %{refused: refused} do
+      assert {:error, {{%RuntimeError{message: message}, _}, _}} =
+               start_supervised({Handler, log_dir: refused})
+
+      assert message =~ "could not write #{refused}/login.jsonl"
     end
   end
 end
