@@ -51,6 +51,9 @@ END_COMMIT_OVERRIDE
   and it got no tag. When the fix is a package of Alpine, run the failed jobs
   again: each build gets the newest packages. If not, merge a `fix:` PR, and
   publish the next version.
+- The scan could not download its vulnerability database: run the failed jobs
+  again. The image got no tag, and the new run builds and scans it from the
+  start.
 - A test failed: the tag has the bad code. Merge a `fix:` PR, and publish the
   next version.
 
@@ -60,9 +63,12 @@ image does not get the tag `latest`.
 
 ## Scan of the published image
 
-`image.yml` scans the `latest` image each Monday. When the run fails, the image
-has a high or critical vulnerability with a fix. Merge a `fix:` PR, for example
+`image.yml` scans the `latest` image each Monday. When the scan finds a high or
+critical vulnerability with a fix, the run fails. Merge a `fix:` PR, for example
 a new digest in the `Dockerfile`, and release it.
+
+The scan reads the Alpine packages. It does not see the Hex packages in the
+release, or the Erlang VM. Run `mix hex.audit` for the Hex packages.
 
 ## Repository settings
 
