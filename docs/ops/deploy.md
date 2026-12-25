@@ -246,10 +246,19 @@ version. `bootstrap_admin/2` also runs migrations.
    the boot.
 5. If your own scripts run `bash` or `openssl` in the container, use `sh`, or
    run `openssl` on the host. The image does not have them.
-6. Get the new `docker-compose.yml`. It adds the `you-logs` volume.
+6. Give `/var/log/you` a volume. With Docker Compose, get the new
+   `docker-compose.yml`, which adds `you-logs`. With `docker run`, add
+   `-v you-logs:/var/log/you`.
 
-To go back, set the old version in `YOU_VERSION`. The new
-`docker-compose.yml` also starts the old image.
+To go back to version 0.6.2:
+
+1. Set `YOU_VERSION=0.6.2` and deploy. The new `docker-compose.yml` also starts
+   that image. With `docker run`, use the tag `0.6.2`.
+2. Version 0.6.2 writes the audit files in the container again, at
+   `/app/priv/log`. Copy them out before the next deploy, as in step 1 of the
+   upgrade.
+3. When you upgrade again, set `YOU_VERSION` back to `latest`, or to the new
+   version. Until then, You gets no update.
 
 ### Return to version 0.6.0
 
