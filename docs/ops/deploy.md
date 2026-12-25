@@ -275,6 +275,11 @@ mount that directory to persist them, and include it in backups (see
 (UID `10001` in the Docker image). If it cannot, You logs an error at boot and
 writes the files to the `audit` folder next to the database.
 
+`bin/backup.sh` copies only `AUDIT_LOG_DIR` (default `/var/log/you`). While You
+uses the `audit` folder, the backup does not have the new audit events. Correct
+the owner of `/var/log/you` and restart, then copy the files of the `audit`
+folder yourself.
+
 ### Inspect a running node
 
 ```bash
