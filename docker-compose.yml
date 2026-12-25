@@ -1,4 +1,4 @@
-# Single-app install: one app, one container, one volume.
+# Single-app install: one app, one container, two volumes.
 #
 #   cp .env.example .env   # edit PHX_HOST and the SINGLE_APP_* values
 #   docker compose up -d
@@ -129,6 +129,8 @@ services:
       # generated secrets and the WAL all live here. Losing it is losing every
       # account. Back it up (docs/ops/backup.md).
       - you-data:/data/you
+      # The audit events, as JSONL files.
+      - you-logs:/var/log/you
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:4000/"]
       interval: 30s
@@ -138,3 +140,4 @@ services:
 
 volumes:
   you-data:
+  you-logs:

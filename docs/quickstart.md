@@ -159,7 +159,7 @@ Exchange the code for a JWT with whichever integration fits:
 
 ## 7. Back it up
 
-Everything is in the `you-data` volume: the SQLite database, the WAL, and the
+All accounts are in the `you-data` volume: the SQLite database, the WAL, and the
 generated secrets. Losing it is losing every account, and losing the secrets
 alone invalidates every issued token. See [ops/backup.md](ops/backup.md) and
 [ops/restore.md](ops/restore.md).
@@ -167,6 +167,12 @@ alone invalidates every issued token. See [ops/backup.md](ops/backup.md) and
 ```sh
 docker compose exec you sqlite3 /data/you/you.db ".backup '/data/you/backup.db'"
 docker compose cp you:/data/you/backup.db ./you-backup.db
+```
+
+The audit events are JSONL files in the `you-logs` volume:
+
+```sh
+docker compose cp you:/var/log/you ./you-audit
 ```
 
 ## Growing out of single-app mode

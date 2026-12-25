@@ -136,6 +136,7 @@ display_info() {
     echo "    -e SECRET_KEY_BASE=\$(mix phx.gen.secret) \\"
     echo "    -e PHX_HOST=you.example.com \\"
     echo "    -v you-data:/data/you \\"
+    echo "    -v you-logs:/var/log/you \\"
     echo "    -p 4000:4000 \\"
     echo "    ${full_tag}"
     echo "=============================================="
