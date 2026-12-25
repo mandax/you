@@ -10,7 +10,7 @@ merge to main ─▶ release.yml ─▶ release PR (mix.exs + CHANGELOG.md)
                         tag vX.Y.Z + GitHub release
                                    │
                                    ▼
-                          tests ─▶ docker.yml
+                          tests ─▶ docker.yml: build, scan, tag
                                    image on GHCR, `release` branch
 ```
 
@@ -47,12 +47,22 @@ END_COMMIT_OVERRIDE
   Actions page. The tag stays the same.
 - The tag exists, but no publish started: start "Docker" from the Actions page,
   with the tag.
+- The scan failed: the image has a high or critical vulnerability with a fix,
+  and it got no tag. When the fix is a package of Alpine, run the failed jobs
+  again: each build gets the newest packages. If not, merge a `fix:` PR, and
+  publish the next version.
 - A test failed: the tag has the bad code. Merge a `fix:` PR, and publish the
   next version.
 
 A tag that a person pushes also starts `docker.yml`, with no test run. A
-pre-release tag (`v1.2.0-rc.1`) does not move the `release` branch, but its
-image gets the tag `latest`.
+pre-release tag (`v1.2.0-rc.1`) does not move the `release` branch, and its
+image does not get the tag `latest`.
+
+## Scan of the published image
+
+`image.yml` scans the `latest` image each Monday. When the run fails, the image
+has a high or critical vulnerability with a fix. Merge a `fix:` PR, for example
+a new digest in the `Dockerfile`, and release it.
 
 ## Repository settings
 
