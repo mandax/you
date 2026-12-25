@@ -131,6 +131,13 @@ services:
       - you-data:/data/you
       # The audit events, as JSONL files.
       - you-logs:/var/log/you
+    # You writes only to the two volumes and to /tmp, and it needs no Linux
+    # capability. An image up to 0.6.2 writes to its own folder at boot, so it
+    # does not start with `read_only`.
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:4000/"]
       interval: 30s
