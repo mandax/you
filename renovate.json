@@ -1,0 +1,44 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Updates the base images of the Dockerfile and the actions of the workflows. A merge to main is part of the next release, so a maintainer merges each pull request.",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "enabledManagers": [
+    "dockerfile",
+    "github-actions"
+  ],
+  "automerge": false,
+  "packageRules": [
+    {
+      "description": "A new base image changes what users run, so it gets a release.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "semanticCommitType": "fix",
+      "semanticCommitScope": "image",
+      "separateMinorPatch": true
+    },
+    {
+      "matchManagers": [
+        "github-actions"
+      ],
+      "semanticCommitType": "ci",
+      "semanticCommitScope": null
+    },
+    {
+      "description": "Take the patch releases and the new digests of the base images. The build image and the runtime image must have the same Alpine release, so a maintainer starts a larger step in the Dependency Dashboard, and changes both images together.",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchUpdateTypes": [
+        "major",
+        "minor"
+      ],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
