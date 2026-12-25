@@ -35,6 +35,8 @@ docker run -d \
   -e PHX_HOST=you.example.com \
   -v you-data:/data/you \
   -v you-logs:/var/log/you \
+  --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges \
   -p 4000:4000 \
   ghcr.io/mandax/you:latest
 ```
