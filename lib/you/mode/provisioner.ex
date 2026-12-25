@@ -108,7 +108,7 @@ defmodule You.Mode.Provisioner do
   end
 
   # Created empty and narrowed to 0600 before the secret goes in: the data
-  # directory is world-writable in the image.
+  # directory can be world-writable (a volume of an image up to 0.6.2 is).
   defp persist_secret(secret) do
     path = Path.join(secret_dir(), "single_app_client_secret")
 

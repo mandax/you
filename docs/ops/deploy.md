@@ -241,9 +241,12 @@ version. `bootstrap_admin/2` also runs migrations.
    image: `sudo chown -R 10001:10001 <folder>`. A named volume needs no change.
 3. If you start the container with another `--user`, that user must be able to
    write to `/data/you` and `/var/log/you`.
-4. If your own scripts run `bash` or `openssl` in the container, use `sh`, or
+4. `DATABASE_PATH` must be an absolute path in a volume, for example
+   `/data/you/prod.db`. The app cannot write to `/app`, so a relative path stops
+   the boot.
+5. If your own scripts run `bash` or `openssl` in the container, use `sh`, or
    run `openssl` on the host. The image does not have them.
-5. Get the new `docker-compose.yml`. It adds the `you-logs` volume.
+6. Get the new `docker-compose.yml`. It adds the `you-logs` volume.
 
 To go back, set the old version in `YOU_VERSION`. The new
 `docker-compose.yml` also starts the old image.
