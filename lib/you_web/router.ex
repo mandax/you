@@ -6,6 +6,18 @@ defmodule YouWeb.Router do
 
   pipeline :browser do
     plug :accepts, ["html"]
+    plug :browser_session
+  end
+
+  # The JSON requests that a page of You sends with `fetch`
+  # (`assets/js/webauthn.js`). They get the session, the CSRF protection and
+  # the secure headers of `:browser`. Only the accepted format is different.
+  pipeline :browser_json do
+    plug :accepts, ["json"]
+    plug :browser_session
+  end
+
+  pipeline :browser_session do
     plug :fetch_session
     plug :fetch_live_flash
     plug :put_root_layout, html: {YouWeb.Layouts, :root}
@@ -43,6 +55,16 @@ defmodule YouWeb.Router do
 
   pipeline :rate_limit_login do
     plug YouWeb.Plugs.RateLimit, key: :login
+  end
+
+  # The two requests of a ceremony (start and finish) share one bucket. It is
+  # apart from the bucket of the password log in.
+  pipeline :rate_limit_passkey_login do
+    plug YouWeb.Plugs.RateLimit, key: :passkey_login
+  end
+
+  pipeline :rate_limit_passkey_registration do
+    plug YouWeb.Plugs.RateLimit, key: :passkey_registration
   end
 
   pipeline :rate_limit_registration do
@@ -325,8 +347,6 @@ defmodule YouWeb.Router do
     delete "/users/settings/federated/:id", UserSettingsController, :unlink_identity
 
     get "/users/settings/passkeys", WebAuthnController, :index
-    post "/users/settings/passkeys/register/start", WebAuthnController, :start_registration
-    post "/users/settings/passkeys/register/finish", WebAuthnController, :finish_registration
     delete "/users/settings/passkeys/:id", WebAuthnController, :delete_passkey
 
     get "/users/settings/totp", UserSettingsController, :totp_setup
@@ -335,6 +355,18 @@ defmodule YouWeb.Router do
     post "/users/settings/totp/recovery-codes", UserSettingsController, :regenerate_recovery_codes
     post "/users/settings/email-2fa", UserSettingsController, :email_2fa_enable
     delete "/users/settings/email-2fa", UserSettingsController, :email_2fa_disable
+  end
+
+  scope "/", YouWeb do
+    pipe_through [
+      :browser_json,
+      :canonical_host_redirect,
+      :require_authenticated_user,
+      :rate_limit_passkey_registration
+    ]
+
+    post "/users/settings/passkeys/register/start", WebAuthnController, :start_registration
+    post "/users/settings/passkeys/register/finish", WebAuthnController, :finish_registration
   end
 
   # RFC 8628 verification page: You's own surface, so canonical only, the
@@ -399,6 +431,10 @@ defmodule YouWeb.Router do
       pipe_through :rate_limit_login
       post "/users/log-in", UserSessionController, :create
     end
+  end
+
+  scope "/", YouWeb do
+    pipe_through [:browser_json, :rate_limit_passkey_login]
 
     post "/users/log-in/passkey/start", WebAuthnController, :start_authentication
     post "/users/log-in/passkey/finish", WebAuthnController, :finish_authentication

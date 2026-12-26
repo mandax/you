@@ -3,8 +3,12 @@ defmodule YouWeb.WebAuthnController do
 
   import YouWeb.AuthMethods, only: [enabled?: 2]
 
+  require Logger
+
   alias You.Accounts
   alias You.Accounts.Passkey
+  alias YouWeb.OAuthFlow
+  alias YouWeb.SecondFactor
 
   @doc """
   Whether the signed-in user may add a passkey to their own account.
@@ -68,6 +72,13 @@ defmodule YouWeb.WebAuthnController do
   compromised client or a curious platform vendor, neither of which needs
   the handle to learn ordering some other way; revisit if `user.id`
   itself ever stops being a bare sequential integer.
+
+  ## The resident key
+
+  The log in page also accepts a passkey without an email. The browser then
+  finds only a discoverable credential (`residentKey`). The value is
+  `"preferred"`, not `"required"`, so that a security key without free space
+  can still register. Its user types the email first.
   """
   def start_registration(conn, _params) do
     user = conn.assigns.current_scope.user
@@ -95,6 +106,7 @@ defmodule YouWeb.WebAuthnController do
         ],
         timeout: 120_000,
         attestation: "none",
+        authenticatorSelection: %{residentKey: "preferred", userVerification: "preferred"},
         excludeCredentials:
           Enum.map(existing_passkeys, fn pk ->
             %{id: Base.url_encode64(pk.credential_id, padding: false), type: "public-key"}
@@ -114,14 +126,12 @@ defmodule YouWeb.WebAuthnController do
     user = conn.assigns.current_scope.user
 
     with challenge when not is_nil(challenge) <- get_session(conn, :webauthn_challenge),
-         raw_id <- decode_param(params["rawId"] || params["id"]),
-         {:ok, raw_id} <- raw_id,
-         att_obj <- decode_param(get_in(params, ["response", "attestationObject"])),
-         {:ok, att_obj} <- att_obj,
-         cdj <- decode_param(get_in(params, ["response", "clientDataJSON"])),
-         {:ok, cdj} <- cdj,
+         {:ok, raw_id} <- decode_param(params["rawId"] || params["id"]),
+         {:ok, att_obj} <- decode_response(params, "attestationObject"),
+         {:ok, cdj} <- decode_response(params, "clientDataJSON"),
          :ok <- reject_duplicate(raw_id),
-         {:ok, {auth_data, _attestation}} <- Wax.register(att_obj, cdj, challenge) do
+         {:ok, {auth_data, _attestation}} <-
+           guard_wax(fn -> Wax.register(att_obj, cdj, challenge) end) do
       cose_key = auth_data.attested_credential_data.credential_public_key
       aaguid = auth_data.attested_credential_data.aaguid
 
@@ -161,6 +171,15 @@ defmodule YouWeb.WebAuthnController do
   If an `email` param is provided, only that user's passkeys are offered as
   `allowCredentials`. Otherwise the browser may use any discoverable credential.
   """
+  def start_authentication(conn, params)
+
+  def start_authentication(conn, %{"email" => email})
+      when not is_binary(email) and not is_nil(email) do
+    conn
+    |> put_status(400)
+    |> json(%{error: "The email is not valid."})
+  end
+
   def start_authentication(conn, params) do
     passkeys =
       if email = params["email"] do
@@ -213,46 +232,102 @@ defmodule YouWeb.WebAuthnController do
   Verifies the assertion response and logs the user in.
 
   Looks up the credential by ID, finds the owning user, verifies the
-  signature via `Wax.authenticate/6`, updates the sign count, and
-  establishes a session.
+  signature via `Wax.authenticate/6`, and updates the sign count. The log in
+  then ends as each other log in does (`YouWeb.OAuthFlow.finish_login/3`).
+
+  It makes no session in two cases: the account still has to meet its second
+  factor (`complete_login/3` below), or the flow belongs to a native app that
+  sent no PKCE challenge.
+
+  The answer is JSON with the address of the next page, not a redirect: `fetch`
+  follows a redirect itself, with its own `Accept` header, and the page never
+  sees the address.
   """
   def finish_authentication(conn, params) do
-    with challenge when not is_nil(challenge) <- get_session(conn, :webauthn_challenge),
-         raw_id <- decode_param(params["rawId"] || params["id"]),
-         {:ok, raw_id} <- raw_id,
-         passkey when not is_nil(passkey) <- Accounts.get_passkey_by_credential_id(raw_id),
-         {:ok, user} <- load_user(passkey),
-         cdj <- decode_param(get_in(params, ["response", "clientDataJSON"])),
-         {:ok, cdj} <- cdj,
-         auth_data_bin <- decode_param(get_in(params, ["response", "authenticatorData"])),
-         {:ok, auth_data_bin} <- auth_data_bin,
-         sig <- decode_param(get_in(params, ["response", "signature"])),
-         {:ok, sig} <- sig,
-         cose_key <- Passkey.decode_cose_key(passkey.public_key),
+    with {:ok, challenge} <- fetch_challenge(conn),
+         {:ok, raw_id} <- decode_param(params["rawId"] || params["id"]),
+         {:ok, passkey} <- fetch_passkey(raw_id),
+         {:ok, user} <- load_user(passkey) do
+      verify_assertion(conn, params, challenge, passkey, user)
+    else
+      {:error, reason} -> refuse_login(conn, %{}, reason)
+    end
+  end
+
+  defp verify_assertion(conn, params, challenge, passkey, user) do
+    raw_id = passkey.credential_id
+    who = %{user_id: user.id, email: user.email}
+
+    with {:ok, cdj} <- decode_response(params, "clientDataJSON"),
+         {:ok, auth_data_bin} <- decode_response(params, "authenticatorData"),
+         {:ok, sig} <- decode_response(params, "signature"),
+         cose_key = Passkey.decode_cose_key(passkey.public_key),
          {:ok, auth_data} <-
-           Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}]) do
+           guard_wax(fn ->
+             Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}])
+           end) do
       Accounts.update_passkey_sign_count(passkey, auth_data.sign_count)
+      audit_login(conn, Map.put(who, :result, :success))
 
       conn
       |> put_session(:webauthn_challenge, nil)
-      |> YouWeb.UserAuth.log_in_user(user)
+      |> complete_login(user, auth_data)
     else
-      nil ->
-        conn
-        |> put_status(400)
-        |> json(%{error: "No challenge in session. Please start again."})
-
-      {:error, reason} ->
-        conn
-        |> put_status(401)
-        |> json(%{error: "Authentication failed", reason: inspect(reason)})
-
-      _ ->
-        conn
-        |> put_status(401)
-        |> json(%{error: "Authentication failed"})
+      {:error, reason} -> refuse_login(conn, who, reason)
     end
   end
+
+  defp refuse_login(conn, who, reason) do
+    audit_login(conn, Map.merge(who, %{result: :failure, reason: audit_reason(reason)}))
+    login_error(conn, reason)
+  end
+
+  defp login_error(conn, :no_challenge) do
+    conn
+    |> put_status(400)
+    |> json(%{error: "No challenge in session. Please start again."})
+  end
+
+  defp login_error(conn, reason) do
+    conn
+    |> put_status(401)
+    |> json(%{error: "Authentication failed", reason: inspect(reason)})
+  end
+
+  # An error of Wax is an exception that can hold data of the ceremony, so the
+  # event gets a fixed reason.
+  defp audit_reason(reason) when is_atom(reason), do: reason
+  defp audit_reason(_exception), do: :verification_failed
+
+  defp audit_login(conn, metadata) do
+    :telemetry.execute(
+      [:you, :audit, :login, :attempt],
+      %{},
+      Map.merge(metadata, %{method: "passkey", request_host_claimed: conn.host})
+    )
+  end
+
+  # A passkey stands alone only when the authenticator verified the user.
+  # Without that, it proves possession only, and the account's second factor
+  # applies.
+  defp complete_login(conn, user, %{flag_user_verified: true}), do: finish_login(conn, user)
+
+  defp complete_login(conn, user, _auth_data) do
+    case SecondFactor.start_challenge(conn, user) do
+      {:challenge, conn, path} -> json(conn, %{redirect: path})
+      :none -> finish_login(conn, user)
+    end
+  end
+
+  defp finish_login(conn, user) do
+    {conn, destination} = OAuthFlow.finish_login(conn, user)
+    json(conn, %{redirect: address(destination)})
+  end
+
+  # `redirect/2` refuses a path that starts with "//", because a browser reads
+  # it as another host. JSON has no such check.
+  defp address(to: path), do: "/" <> String.trim_leading(path, "/")
+  defp address(external: url), do: url
 
   ## Passkey management (settings)
 
@@ -310,6 +385,35 @@ defmodule YouWeb.WebAuthnController do
     end
   end
 
+  defp decode_param(_value), do: {:error, :malformed}
+
+  defp decode_response(%{"response" => %{} = response}, key), do: decode_param(response[key])
+  defp decode_response(_params, _key), do: {:error, :malformed}
+
+  # Wax raises on some malformed input, for example client data without a type.
+  # The log gets only the name of the exception: its text can quote the input.
+  defp guard_wax(ceremony) do
+    ceremony.()
+  rescue
+    error ->
+      Logger.warning("Wax refused a ceremony with #{inspect(error.__struct__)}")
+      {:error, :malformed}
+  end
+
+  defp fetch_challenge(conn) do
+    case get_session(conn, :webauthn_challenge) do
+      nil -> {:error, :no_challenge}
+      challenge -> {:ok, challenge}
+    end
+  end
+
+  defp fetch_passkey(credential_id) do
+    case Accounts.get_passkey_by_credential_id(credential_id) do
+      nil -> {:error, :unknown_credential}
+      passkey -> {:ok, passkey}
+    end
+  end
+
   defp reject_duplicate(credential_id) do
     case Accounts.get_passkey_by_credential_id(credential_id) do
       nil -> :ok
@@ -319,8 +423,11 @@ defmodule YouWeb.WebAuthnController do
 
   defp load_user(%Passkey{user_id: user_id}) do
     case You.Repo.get(Accounts.User, user_id) do
-      %Accounts.User{} = user -> {:ok, user}
-      nil -> {:error, :user_not_found}
+      nil ->
+        {:error, :user_not_found}
+
+      user ->
+        if Accounts.User.anonymized?(user), do: {:error, :user_anonymized}, else: {:ok, user}
     end
   end
 end

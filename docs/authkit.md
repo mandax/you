@@ -63,7 +63,8 @@ If the account has a second factor enrolled — TOTP or an emailed code — it i
 met before any authorization code is issued, whichever of these the user
 picked. A second factor belongs to the account, not to the method that proved
 the first one. Passkeys are the exception: a passkey is already a possession
-factor with user verification, so it stands alone.
+factor with user verification, so it stands alone. A passkey log in without
+user verification (a security key without a PIN) meets the second factor.
 
 After authenticating, the user sees a consent screen listing the scopes your app
 requested. They approve it, and You redirects back to your `callback_url`:

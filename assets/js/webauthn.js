@@ -73,6 +73,29 @@ function credentialToJson(cred) {
   return json
 }
 
+// Go to `url`. The promise never settles, so the page shows nothing more while
+// the browser leaves it.
+function goTo(url) {
+  window.location.href = url
+  return new Promise(() => {})
+}
+
+// Build the error that the page shows for a refused request.
+async function responseError(res, fallback) {
+  // The session ended, so the server redirected to the log in page.
+  if (res.redirected) return goTo(res.url)
+  if (res.status === 429) {
+    const seconds = res.headers.get("Retry-After")
+    return new Error(`Too many attempts. Try again in ${seconds} seconds.`)
+  }
+  const {error} = await res.json().catch(() => ({}))
+  // Without an error of its own, a 403 is an old CSRF token.
+  if (res.status === 403 && !error) {
+    return new Error("Your session ended. Reload the page and try again.")
+  }
+  return new Error(error || `${fallback}: ${res.status}`)
+}
+
 // ── Registration ────────────────────────────────────
 
 export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
@@ -85,8 +108,7 @@ export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
     },
   })
   if (!startRes.ok) {
-    const err = await startRes.json().catch(() => ({}))
-    throw new Error(err.error || `Failed to start registration: ${startRes.status}`)
+    throw await responseError(startRes, "Failed to start registration")
   }
   const options = await startRes.json()
 
@@ -110,8 +132,7 @@ export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
     body: JSON.stringify(body),
   })
   if (!finishRes.ok) {
-    const err = await finishRes.json().catch(() => ({}))
-    throw new Error(err.error || `Registration failed: ${finishRes.status}`)
+    throw await responseError(finishRes, "Registration failed")
   }
   return await finishRes.json()
 }
@@ -134,8 +155,7 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
     body,
   })
   if (!startRes.ok) {
-    const err = await startRes.json().catch(() => ({}))
-    throw new Error(err.error || `Failed to start authentication: ${startRes.status}`)
+    throw await responseError(startRes, "Failed to start authentication")
   }
   const options = await startRes.json()
 
@@ -156,20 +176,11 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
     body: JSON.stringify(credentialToJson(cred)),
   })
 
-  if (finishRes.redirected) {
-    // Successful authentication — the server redirected
-    window.location.href = finishRes.url
-    return
-  }
-
   if (!finishRes.ok) {
-    const err = await finishRes.json().catch(() => ({}))
-    throw new Error(err.error || `Authentication failed: ${finishRes.status}`)
+    throw await responseError(finishRes, "Authentication failed")
   }
 
-  // Server returned JSON (e.g. for API login) — redirect manually
-  const result = await finishRes.json()
-  if (result.redirect) {
-    window.location.href = result.redirect
-  }
+  // 4. Go to the address that the server names
+  const {redirect} = await finishRes.json()
+  await goTo(redirect)
 }

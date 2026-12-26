@@ -136,6 +136,17 @@ defmodule You.AccountsTest do
       refute anonymized.totp_enabled
       assert anonymized.confirmed_at == nil
     end
+
+    test "deletes the passkeys, so that nobody logs in to the account" do
+      user = AccountsFixtures.user_fixture()
+
+      {:ok, passkey} =
+        Accounts.register_passkey(user, %{credential_id: "id", public_key: %{1 => 2}})
+
+      {:ok, _anonymized} = Accounts.anonymize_user(user)
+
+      refute Accounts.get_passkey_by_credential_id(passkey.credential_id)
+    end
   end
 
   describe "auth_code" do

@@ -134,7 +134,7 @@ that scheme regardless of the internal port, and the session cookie is marked
 
 Set `TRUSTED_PROXY_HOPS` to match this chain (see "Determining your hop
 count" above — it is not always `1`, and is 2 if a CDN or edge proxy sits in
-front of this same reverse proxy): login/registration/password-reset/2FA
+front of this same reverse proxy): login/registration/password-reset/2FA/passkey
 rate limiting depends on it being named correctly. Leaving it unset behind a
 proxy does not fail loudly — it just means every request through that proxy
 counts against one shared bucket, so a credential-testing bot behind it moves

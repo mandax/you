@@ -169,8 +169,8 @@ defmodule You.IAM.Server do
   def handle_call({:verify_token, jwt}, _from, state) do
     result =
       with {:ok, claims} <- JWT.verify(jwt),
-           %{email: email} when not is_nil(email) <- Repo.get(Accounts.User, claims["sub"]),
-           false <- String.starts_with?(email, "redacted-") do
+           %Accounts.User{} = user <- Repo.get(Accounts.User, claims["sub"]),
+           false <- Accounts.User.anonymized?(user) do
         {:ok, %{user_id: claims["sub"], email: claims["email"], role: claims["role"]}}
       else
         {:error, reason} -> {:error, reason}
@@ -183,16 +183,11 @@ defmodule You.IAM.Server do
   @impl true
   def handle_call({:get_user, user_id}, _from, state) do
     result =
-      case Repo.get(Accounts.User, user_id) do
-        %{email: email} when not is_nil(email) ->
-          if String.starts_with?(email, "redacted-") do
-            {:error, :not_found}
-          else
-            {:ok, %{id: user_id, email: email}}
-          end
-
-        _ ->
-          {:error, :not_found}
+      with %Accounts.User{} = user <- Repo.get(Accounts.User, user_id),
+           false <- Accounts.User.anonymized?(user) do
+        {:ok, %{id: user_id, email: user.email}}
+      else
+        _ -> {:error, :not_found}
       end
 
     {:reply, result, state}

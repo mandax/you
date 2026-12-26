@@ -73,6 +73,10 @@ config :you, YouWeb.Endpoint,
 # list) so environments can replace the whole set instead of deep-merging.
 config :you, YouWeb.RateLimit, %{
   login: {5, 60_000},
+  # One ceremony is two requests, so 20 is 10 ceremonies: a user who cancels
+  # the prompt of the browser and tries again stays far below it.
+  passkey_login: {20, 60_000},
+  passkey_registration: {20, 60_000},
   registration: {5, 60_000},
   password_reset: {3, 60_000},
   totp: {10, 60_000},

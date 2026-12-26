@@ -83,7 +83,7 @@ An optional second factor on login using TOTP (time-based one-time passwords) or
 
 A second factor belongs to the *account*, not to the method that proved the first one. Every first factor meets it: password, magic link, and any identity provider all pass through `YouWeb.SecondFactor` before an authorization code is issued, and the headless grant refuses with `mfa_required` until the client resubmits with `totp_code` or `email_2fa_code`. Until #112 only the password path checked, which made a magic link a way around an enrolled authenticator.
 
-Passkeys are the exception: a passkey is already a possession factor with user verification, so it stands alone rather than being a first factor awaiting a second.
+Passkeys are the exception: a passkey is already a possession factor with user verification, so it stands alone rather than being a first factor awaiting a second. When the authenticator reports no user verification, the exception does not apply, and the account's second factor is met.
 _Avoid_: MFA, two-step verification
 
 **Guest**:

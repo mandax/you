@@ -972,7 +972,7 @@ defmodule You.Accounts do
   Anonymizes a user's personal data for LGPD right to deletion.
 
   The user row stays (referential integrity) but is functionally dead.
-  All sessions, tokens, and recovery codes are deleted.
+  All sessions, tokens, recovery codes, and passkeys are deleted.
   """
   def anonymize_user(%User{} = user) do
     uuid = Ecto.UUID.generate()
@@ -993,6 +993,7 @@ defmodule You.Accounts do
         Repo.delete_all(from(t in UserToken, where: t.user_id == ^user.id))
         Repo.delete_all(from(r in RecoveryCode, where: r.user_id == ^user.id))
         Repo.delete_all(from(c in Consent, where: c.user_id == ^user.id))
+        Repo.delete_all(from(p in Passkey, where: p.user_id == ^user.id))
 
         {:ok, updated}
       end)
@@ -1426,9 +1427,14 @@ defmodule You.Accounts do
         attrs
       end
 
-    %Passkey{}
-    |> Passkey.changeset(Map.put(attrs, :user_id, user_id))
-    |> Repo.insert()
+    result =
+      %Passkey{}
+      |> Passkey.changeset(Map.put(attrs, :user_id, user_id))
+      |> Repo.insert()
+
+    with {:ok, _passkey} <- result, do: audit_passkey(user_id, "add_passkey")
+
+    result
   end
 
   @doc """
@@ -1450,10 +1456,19 @@ defmodule You.Accounts do
   deleted, `{0, nil}` if not found (or not owned by this user).
   """
   def delete_user_passkey(%User{id: user_id}, passkey_id) do
-    Repo.delete_all(
-      from p in Passkey,
-        where: p.id == ^passkey_id and p.user_id == ^user_id
-    )
+    result =
+      Repo.delete_all(
+        from p in Passkey,
+          where: p.id == ^passkey_id and p.user_id == ^user_id
+      )
+
+    with {1, _} <- result, do: audit_passkey(user_id, "remove_passkey")
+
+    result
+  end
+
+  defp audit_passkey(user_id, action) do
+    :telemetry.execute([:you, :audit, :account, :update], %{}, %{user_id: user_id, action: action})
   end
 
   ## Token helper
