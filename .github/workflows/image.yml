@@ -1,18 +1,11 @@
 name: Image
 
-# A pull request that changes the image builds it, scans it and starts it.
+# Each pull request builds the image, starts it and scans it. There is no path
+# filter: almost each file goes into the build.
 # Each week, the scan reads the newest published image: a fix that came out
 # after the release needs a new release.
 on:
   pull_request:
-    paths:
-      - Dockerfile
-      - .dockerignore
-      - docker-compose.yml
-      - mix.lock
-      - config/**
-      - rel/**
-      - .github/workflows/image.yml
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
