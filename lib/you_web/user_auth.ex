@@ -33,12 +33,18 @@ defmodule YouWeb.UserAuth do
   or falls back to the `signed_in_path/1`.
   """
   def log_in_user(conn, user, params \\ %{}) do
-    user_return_to = get_session(conn, :user_return_to)
+    path = return_path(conn)
 
     conn
     |> create_or_extend_session(user, params)
-    |> redirect(to: user_return_to || signed_in_path(conn))
+    |> redirect(to: path)
   end
+
+  @doc """
+  Where a log in to You ends: the session's `:user_return_to` path, or the
+  account page. Read it before the log in renews the session.
+  """
+  def return_path(conn), do: get_session(conn, :user_return_to) || signed_in_path(conn)
 
   @doc """
   Creates a user session without redirecting. Useful when the caller

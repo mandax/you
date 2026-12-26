@@ -5,10 +5,8 @@ defmodule YouWeb.WebAuthnController do
 
   alias You.Accounts
   alias You.Accounts.Passkey
-  alias YouWeb.AppBranding
   alias YouWeb.OAuthFlow
   alias YouWeb.SecondFactor
-  alias YouWeb.UserAuth
 
   @doc """
   Whether the signed-in user may add a passkey to their own account.
@@ -225,14 +223,16 @@ defmodule YouWeb.WebAuthnController do
   Verifies the assertion response and logs the user in.
 
   Looks up the credential by ID, finds the owning user, verifies the
-  signature via `Wax.authenticate/6`, updates the sign count, and
-  establishes a session.
+  signature via `Wax.authenticate/6`, and updates the sign count. The log in
+  then ends as each other log in does (`YouWeb.OAuthFlow.finish_login/3`).
 
-  The answer is JSON with the path of the next page, not a redirect: `fetch`
+  It makes no session in two cases: the account still has to meet its second
+  factor (`complete_login/3` below), or the flow belongs to a native app that
+  sent no PKCE challenge.
+
+  The answer is JSON with the address of the next page, not a redirect: `fetch`
   follows a redirect itself, with its own `Accept` header, and the page never
-  sees the address. In the OAuth flow of an app, the next page is the login
-  page of that flow. It sends a signed-in user to the app, or shows the
-  consent page first.
+  sees the address.
   """
   def finish_authentication(conn, params) do
     with {:ok, challenge} <- fetch_challenge(conn),
@@ -309,17 +309,15 @@ defmodule YouWeb.WebAuthnController do
     end
   end
 
-  # Reads the session before create_user_session/2 renews it.
   defp finish_login(conn, user) do
-    next_page =
-      if OAuthFlow.safe_callback_url(conn),
-        do: AppBranding.login_path(conn),
-        else: get_session(conn, :user_return_to) || UserAuth.account_path()
-
-    conn
-    |> UserAuth.create_user_session(user)
-    |> json(%{redirect: next_page})
+    {conn, destination} = OAuthFlow.finish_login(conn, user)
+    json(conn, %{redirect: address(destination)})
   end
+
+  # `redirect/2` refuses a path that starts with "//", because a browser reads
+  # it as another host. JSON has no such check.
+  defp address(to: path), do: "/" <> String.trim_leading(path, "/")
+  defp address(external: url), do: url
 
   ## Passkey management (settings)
 

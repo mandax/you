@@ -325,36 +325,68 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert get_session(conn, :user_token)
     end
 
-    test "a log in for an app goes back to the flow of the app", %{
+    test "a log in for an app goes to the callback, as a password log in does", %{
       user: user,
       anonymous: anonymous
     } do
-      {:ok, app, _secret} =
-        You.Admin.create_app(%{
-          slug: "pk-flow",
-          name: "Passkey Flow",
-          callback_url: "https://pk-flow.example.com/cb"
-        })
+      app = create_app(%{callback_url: "https://pk-flow.example.com/cb"})
+      session = [callback_url: app.callback_url, state: "st1", user_return_to: "/device"]
+      conn = log_in_for(anonymous, user, session)
 
-      {:ok, _app} = You.Admin.update_app(app, %{"first_party" => true})
+      assert %{"redirect" => callback} = json_response(conn, 200)
+      assert callback =~ ~r{^https://pk-flow\.example\.com/cb\?code=.+&state=st1$}
+      assert get_session(conn, :user_token)
+      refute get_session(conn, :callback_url)
+    end
 
-      {credential_id, private_key} = add_passkey(user)
+    test "a log in for a native app goes to the consent page", %{user: user, anonymous: anonymous} do
+      create_app(%{callback_url: "http://127.0.0.1/cb", application_type: "native"})
 
       conn =
-        anonymous
-        |> init_test_session(callback_url: app.callback_url, state: "st1")
-        |> log_in_with_passkey(credential_id, private_key)
+        log_in_for(anonymous, user,
+          callback_url: "http://127.0.0.1:53682/cb",
+          code_challenge: "challenge"
+        )
 
-      assert %{"redirect" => next_page} = json_response(conn, 200)
+      assert %{"redirect" => "/users/log-in?" <> query} = json_response(conn, 200)
 
-      callback =
-        conn
-        |> recycle()
-        |> put_req_header("accept", "text/html")
-        |> get(next_page)
-        |> redirected_to()
+      assert URI.decode_query(query) == %{
+               "callback_url" => "http://127.0.0.1:53682/cb",
+               "code_challenge" => "challenge"
+             }
 
-      assert callback =~ ~r{^https://pk-flow\.example\.com/cb\?code=.+&state=st1$}
+      assert get_session(conn, :user_token)
+    end
+
+    test "a log in for a native app without PKCE gives the error to the app", %{
+      user: user,
+      anonymous: anonymous
+    } do
+      create_app(%{callback_url: "http://127.0.0.1/cb", application_type: "native"})
+      session = [callback_url: "http://127.0.0.1:53682/cb", state: "st1"]
+      conn = log_in_for(anonymous, user, session)
+
+      assert %{"redirect" => location} = json_response(conn, 200)
+      assert location =~ ~r{^http://127\.0\.0\.1:53682/cb\?error=invalid_request&.+&state=st1$}
+      refute get_session(conn, :user_token)
+    end
+
+    test "a log in never leaves You for a callback that no app registered", %{
+      user: user,
+      anonymous: anonymous
+    } do
+      conn = log_in_for(anonymous, user, callback_url: "https://unknown.example.com/cb")
+      assert json_response(conn, 200) == %{"redirect" => YouWeb.UserAuth.account_path()}
+    end
+
+    test "a log in goes back to the stored page, always on You", %{
+      user: user,
+      anonymous: anonymous
+    } do
+      for stored <- ["/users/settings?a=1", "//users/settings?a=1"] do
+        conn = log_in_for(anonymous, user, user_return_to: stored)
+        assert json_response(conn, 200) == %{"redirect" => "/users/settings?a=1"}
+      end
     end
 
     test "each route refuses a request without a CSRF token", %{conn: conn} do
@@ -560,6 +592,18 @@ defmodule YouWeb.WebAuthnControllerTest do
       conn = conn |> from_browser() |> log_in.(@user_verified)
       assert get_session(conn, :user_token)
     end
+  end
+
+  defp create_app(attrs) do
+    {:ok, app, _secret} =
+      You.Admin.create_app(Map.merge(%{slug: "pk-flow", name: "Passkey Flow"}, attrs))
+
+    app
+  end
+
+  defp log_in_for(conn, user, session) do
+    {credential_id, private_key} = add_passkey(user)
+    conn |> init_test_session(session) |> log_in_with_passkey(credential_id, private_key)
   end
 
   defp audit_events do

@@ -30,12 +30,28 @@ defmodule YouWeb.OAuthFlow do
   Set the flash before calling; this only handles the session + redirect.
   """
   def complete_login(conn, user, params \\ %{}) do
+    {conn, destination} = finish_login(conn, user, params)
+    redirect(conn, destination)
+  end
+
+  @doc """
+  Does the work of `complete_login/3`, but leaves the response to the caller.
+  For a caller that answers `fetch` with JSON (a passkey log in).
+
+  Returns `{conn, destination}`. The destination has the form of the options of
+  `Phoenix.Controller.redirect/2`: `[to: path]` for a page of You, or
+  `[external: url]` for the registered callback of the app.
+  """
+  def finish_login(conn, user, params \\ %{}) do
     case flow_callback(conn) do
       {:refuse, callback_url} ->
-        refuse_missing_pkce(conn, callback_url, get_session(conn, :state))
+        destination = missing_pkce_destination(callback_url, get_session(conn, :state))
+        {clear_flow(conn), destination}
 
       nil ->
-        UserAuth.log_in_user(conn, user, params)
+        # Before create_user_session renews the session.
+        path = UserAuth.return_path(conn)
+        {UserAuth.create_user_session(conn, user, params), [to: path]}
 
       {:code, _callback_url} = code_flow ->
         if consent_first?(conn) do
@@ -43,9 +59,7 @@ defmodule YouWeb.OAuthFlow do
           # the flow.
           consent_page = YouWeb.AppBranding.login_path(conn)
 
-          conn
-          |> UserAuth.create_user_session(user, params)
-          |> redirect(to: consent_page)
+          {UserAuth.create_user_session(conn, user, params), [to: consent_page]}
         else
           mint_code(conn, user, params, code_flow)
         end
@@ -78,9 +92,8 @@ defmodule YouWeb.OAuthFlow do
     {:ok, code} =
       Accounts.generate_auth_code(user, scopes, code_challenge, app_slug_for_callback(conn))
 
-    conn
-    |> UserAuth.create_user_session(user, params)
-    |> redirect_with_code(callback_url, code, state)
+    conn = conn |> UserAuth.create_user_session(user, params) |> clear_flow()
+    {conn, code_destination(callback_url, code, state)}
   end
 
   @doc """
@@ -234,7 +247,11 @@ defmodule YouWeb.OAuthFlow do
   def refuse_missing_pkce(conn, callback_url, state) do
     conn
     |> clear_flow()
-    |> redirect_with_error(
+    |> redirect(missing_pkce_destination(callback_url, state))
+  end
+
+  defp missing_pkce_destination(callback_url, state) do
+    error_destination(
       callback_url,
       "invalid_request",
       "A native app must send a PKCE code_challenge (S256).",
@@ -259,12 +276,16 @@ defmodule YouWeb.OAuthFlow do
   URL that `You.Admin.lookup_app_by_callback/1` accepts.
   """
   def redirect_with_error(conn, callback_url, error, description, state) do
+    redirect(conn, error_destination(callback_url, error, description, state))
+  end
+
+  defp error_destination(callback_url, error, description, state) do
     params =
       Enum.reject([error: error, error_description: description, state: state], fn {_key, value} ->
         is_nil(value)
       end)
 
-    redirect(conn, external: with_params(callback_url, params))
+    [external: with_params(callback_url, params)]
   end
 
   # Adds `params` to the query of `callback_url` (RFC 6749 section 3.1.2:
@@ -328,11 +349,14 @@ defmodule YouWeb.OAuthFlow do
   (anti-fixation) before this runs, which wipes it; callers capture it first.
   """
   def redirect_with_code(conn, callback_url, code, state) do
-    params = if state, do: [code: code, state: state], else: [code: code]
-
     conn
     |> clear_flow()
-    |> redirect(external: with_params(callback_url, params))
+    |> redirect(code_destination(callback_url, code, state))
+  end
+
+  defp code_destination(callback_url, code, state) do
+    params = if state, do: [code: code, state: state], else: [code: code]
+    [external: with_params(callback_url, params)]
   end
 
   defp clear_flow(conn) do
