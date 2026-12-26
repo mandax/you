@@ -73,13 +73,26 @@ function credentialToJson(cred) {
   return json
 }
 
+// Go to `url`. The promise never settles, so the page shows nothing more while
+// the browser leaves it.
+function goTo(url) {
+  window.location.href = url
+  return new Promise(() => {})
+}
+
 // Build the error that the page shows for a refused request.
 async function responseError(res, fallback) {
+  // The session ended, so the server redirected to the log in page.
+  if (res.redirected) return goTo(res.url)
   if (res.status === 429) {
     const seconds = res.headers.get("Retry-After")
     return new Error(`Too many attempts. Try again in ${seconds} seconds.`)
   }
   const {error} = await res.json().catch(() => ({}))
+  // Without an error of its own, a 403 is an old CSRF token.
+  if (res.status === 403 && !error) {
+    return new Error("Your session ended. Reload the page and try again.")
+  }
   return new Error(error || `${fallback}: ${res.status}`)
 }
 
@@ -167,7 +180,7 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
     throw await responseError(finishRes, "Authentication failed")
   }
 
-  // 4. Go to the page that the server names
+  // 4. Go to the address that the server names
   const {redirect} = await finishRes.json()
-  window.location.href = redirect
+  await goTo(redirect)
 }
