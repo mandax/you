@@ -27,8 +27,8 @@ jobs:
 
       - uses: erlef/setup-beam@v1
         with:
-          elixir-version: "1.19.5"
-          otp-version: "29.0.1"
+          elixir-version: "1.19.7"
+          otp-version: "28.5.0.11"
 
       - id: mix-cache
         uses: actions/cache/restore@v4

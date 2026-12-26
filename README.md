@@ -22,7 +22,7 @@ Apps never touch You's database. Communication goes through:
 
 | Layer | Choice |
 |-------|--------|
-| Runtime | Elixir 1.19.5 / Erlang 29.0.1 |
+| Runtime | Elixir 1.19.7 / Erlang 28.5.0.11 |
 | Web | Phoenix 1.8.7 / Bandit |
 | Database | SQLite via ecto_sqlite3 / exqlite |
 | Auth foundation | `mix phx.gen.auth` |

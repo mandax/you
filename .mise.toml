@@ -8,5 +8,5 @@
 
 [tools]
 # Runtime (managed via Homebrew — versions below document the target)
-erlang = "29.0.1"
-elixir = "1.19.5"
+erlang = "28.5.0.11"
+elixir = "1.19.7"
