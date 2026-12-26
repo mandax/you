@@ -288,4 +288,170 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert html =~ ~p"/users/settings/passkeys/#{passkey.id}"
     end
   end
+
+  # assets/js/webauthn.js sends these headers. A test without them passes the
+  # `accepts` plug for each format, so it cannot find a 406.
+  describe "requests with the headers of the browser code" do
+    setup :register_and_log_in_user
+
+    setup %{conn: conn} do
+      %{conn: from_browser(conn), anonymous: from_browser(build_conn())}
+    end
+
+    test "a user registers a passkey and logs in with it", %{conn: conn, anonymous: anonymous} do
+      {public_key, private_key} = :crypto.generate_key(:ecdh, :secp256r1)
+      credential_id = :crypto.strong_rand_bytes(16)
+
+      conn = post(conn, ~p"/users/settings/passkeys/register/start")
+      assert %{"publicKey" => %{"challenge" => challenge} = options} = json_response(conn, 200)
+      assert options["authenticatorSelection"]["residentKey"] == "preferred"
+
+      conn =
+        post(
+          recycle_browser(conn),
+          ~p"/users/settings/passkeys/register/finish",
+          Jason.encode!(attestation(credential_id, public_key, challenge))
+        )
+
+      assert %{"success" => true} = json_response(conn, 200)
+
+      conn = log_in_with_passkey(anonymous, credential_id, private_key)
+
+      assert json_response(conn, 200) == %{"redirect" => YouWeb.UserAuth.account_path()}
+      assert get_session(conn, :user_token)
+    end
+
+    test "a log in for an app goes back to the flow of the app", %{
+      user: user,
+      anonymous: anonymous
+    } do
+      {:ok, app, _secret} =
+        You.Admin.create_app(%{
+          slug: "pk-flow",
+          name: "Passkey Flow",
+          callback_url: "https://pk-flow.example.com/cb"
+        })
+
+      {:ok, _app} = You.Admin.update_app(app, %{"first_party" => true})
+
+      {<<4, x::binary-32, y::binary-32>>, private_key} =
+        :crypto.generate_key(:ecdh, :secp256r1)
+
+      credential_id = :crypto.strong_rand_bytes(16)
+
+      {:ok, _passkey} =
+        You.Accounts.register_passkey(user, %{
+          credential_id: credential_id,
+          public_key: %{1 => 2, 3 => -7, -1 => 1, -2 => x, -3 => y},
+          sign_count: 0
+        })
+
+      conn =
+        anonymous
+        |> init_test_session(callback_url: app.callback_url, state: "st1")
+        |> log_in_with_passkey(credential_id, private_key)
+
+      assert %{"redirect" => next_page} = json_response(conn, 200)
+
+      callback =
+        conn
+        |> recycle()
+        |> put_req_header("accept", "text/html")
+        |> get(next_page)
+        |> redirected_to()
+
+      assert callback =~ ~r{^https://pk-flow\.example\.com/cb\?code=.+&state=st1$}
+    end
+
+    test "each route refuses a request without a CSRF token", %{conn: conn} do
+      conn = put_private(conn, :plug_skip_csrf_protection, false)
+
+      for path <- [
+            ~p"/users/settings/passkeys/register/start",
+            ~p"/users/settings/passkeys/register/finish",
+            ~p"/users/log-in/passkey/start",
+            ~p"/users/log-in/passkey/finish"
+          ] do
+        assert_raise Plug.CSRFProtection.InvalidCSRFTokenError, fn -> post(conn, path, "{}") end
+      end
+    end
+
+    test "the responses keep the secure browser headers", %{anonymous: anonymous} do
+      conn = post(anonymous, ~p"/users/log-in/passkey/start", "{}")
+
+      assert json_response(conn, 200)
+      assert [_] = get_resp_header(conn, "content-security-policy")
+      assert ["nosniff"] = get_resp_header(conn, "x-content-type-options")
+    end
+  end
+
+  defp from_browser(conn) do
+    conn
+    |> put_req_header("accept", "application/json")
+    |> put_req_header("content-type", "application/json")
+  end
+
+  defp log_in_with_passkey(conn, credential_id, private_key) do
+    conn = post(conn, ~p"/users/log-in/passkey/start", "{}")
+    assert %{"publicKey" => %{"challenge" => challenge}} = json_response(conn, 200)
+
+    post(
+      recycle_browser(conn),
+      ~p"/users/log-in/passkey/finish",
+      Jason.encode!(assertion(credential_id, private_key, challenge))
+    )
+  end
+
+  defp recycle_browser(conn), do: conn |> recycle() |> from_browser()
+
+  defp attestation(credential_id, <<4, x::binary-32, y::binary-32>>, challenge) do
+    cose_key = %{
+      1 => 2,
+      3 => -7,
+      -1 => 1,
+      -2 => %CBOR.Tag{tag: :bytes, value: x},
+      -3 => %CBOR.Tag{tag: :bytes, value: y}
+    }
+
+    # Flags: user present, user verified, attested credential data included.
+    auth_data =
+      :crypto.hash(:sha256, "example.com") <>
+        <<0b01000101, 0::32, 0::128, byte_size(credential_id)::16>> <>
+        credential_id <> CBOR.encode(cose_key)
+
+    attestation_object =
+      CBOR.encode(%{
+        "fmt" => "none",
+        "attStmt" => %{},
+        "authData" => %CBOR.Tag{tag: :bytes, value: auth_data}
+      })
+
+    credential(credential_id, %{
+      attestationObject: encode(attestation_object),
+      clientDataJSON: encode(client_data("webauthn.create", challenge))
+    })
+  end
+
+  defp assertion(credential_id, private_key, challenge) do
+    client_data = client_data("webauthn.get", challenge)
+    auth_data = :crypto.hash(:sha256, "example.com") <> <<0b00000101, 1::32>>
+    signed = auth_data <> :crypto.hash(:sha256, client_data)
+
+    credential(credential_id, %{
+      authenticatorData: encode(auth_data),
+      clientDataJSON: encode(client_data),
+      signature: encode(:crypto.sign(:ecdsa, :sha256, signed, [private_key, :secp256r1]))
+    })
+  end
+
+  defp credential(credential_id, response) do
+    id = encode(credential_id)
+    %{id: id, rawId: id, type: "public-key", response: response}
+  end
+
+  defp client_data(type, challenge) do
+    Jason.encode!(%{type: type, challenge: challenge, origin: "https://example.com"})
+  end
+
+  defp encode(binary), do: Base.url_encode64(binary, padding: false)
 end

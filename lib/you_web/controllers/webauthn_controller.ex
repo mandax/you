@@ -5,6 +5,9 @@ defmodule YouWeb.WebAuthnController do
 
   alias You.Accounts
   alias You.Accounts.Passkey
+  alias YouWeb.AppBranding
+  alias YouWeb.OAuthFlow
+  alias YouWeb.UserAuth
 
   @doc """
   Whether the signed-in user may add a passkey to their own account.
@@ -68,6 +71,13 @@ defmodule YouWeb.WebAuthnController do
   compromised client or a curious platform vendor, neither of which needs
   the handle to learn ordering some other way; revisit if `user.id`
   itself ever stops being a bare sequential integer.
+
+  ## The resident key
+
+  The log in page also accepts a passkey without an email. The browser then
+  finds only a discoverable credential (`residentKey`). The value is
+  `"preferred"`, not `"required"`, so that a security key without free space
+  can still register. Its user types the email first.
   """
   def start_registration(conn, _params) do
     user = conn.assigns.current_scope.user
@@ -95,6 +105,7 @@ defmodule YouWeb.WebAuthnController do
         ],
         timeout: 120_000,
         attestation: "none",
+        authenticatorSelection: %{residentKey: "preferred", userVerification: "preferred"},
         excludeCredentials:
           Enum.map(existing_passkeys, fn pk ->
             %{id: Base.url_encode64(pk.credential_id, padding: false), type: "public-key"}
@@ -215,6 +226,12 @@ defmodule YouWeb.WebAuthnController do
   Looks up the credential by ID, finds the owning user, verifies the
   signature via `Wax.authenticate/6`, updates the sign count, and
   establishes a session.
+
+  The answer is JSON with the path of the next page, not a redirect: `fetch`
+  follows a redirect itself, with its own `Accept` header, and the page never
+  sees the address. In the OAuth flow of an app, the next page is the login
+  page of that flow. It sends a signed-in user to the app, or shows the
+  consent page first.
   """
   def finish_authentication(conn, params) do
     with challenge when not is_nil(challenge) <- get_session(conn, :webauthn_challenge),
@@ -235,7 +252,7 @@ defmodule YouWeb.WebAuthnController do
 
       conn
       |> put_session(:webauthn_challenge, nil)
-      |> YouWeb.UserAuth.log_in_user(user)
+      |> complete_login(user)
     else
       nil ->
         conn
@@ -252,6 +269,18 @@ defmodule YouWeb.WebAuthnController do
         |> put_status(401)
         |> json(%{error: "Authentication failed"})
     end
+  end
+
+  # Reads the session before create_user_session/2 renews it.
+  defp complete_login(conn, user) do
+    next_page =
+      if OAuthFlow.safe_callback_url(conn),
+        do: AppBranding.login_path(conn),
+        else: get_session(conn, :user_return_to) || UserAuth.account_path()
+
+    conn
+    |> UserAuth.create_user_session(user)
+    |> json(%{redirect: next_page})
   end
 
   ## Passkey management (settings)

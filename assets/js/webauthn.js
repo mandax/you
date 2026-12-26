@@ -156,20 +156,12 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
     body: JSON.stringify(credentialToJson(cred)),
   })
 
-  if (finishRes.redirected) {
-    // Successful authentication — the server redirected
-    window.location.href = finishRes.url
-    return
-  }
-
   if (!finishRes.ok) {
     const err = await finishRes.json().catch(() => ({}))
     throw new Error(err.error || `Authentication failed: ${finishRes.status}`)
   }
 
-  // Server returned JSON (e.g. for API login) — redirect manually
-  const result = await finishRes.json()
-  if (result.redirect) {
-    window.location.href = result.redirect
-  }
+  // 4. Go to the page that the server names
+  const {redirect} = await finishRes.json()
+  window.location.href = redirect
 }
