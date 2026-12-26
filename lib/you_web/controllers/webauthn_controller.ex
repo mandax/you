@@ -7,6 +7,7 @@ defmodule YouWeb.WebAuthnController do
   alias You.Accounts.Passkey
   alias YouWeb.AppBranding
   alias YouWeb.OAuthFlow
+  alias YouWeb.SecondFactor
   alias YouWeb.UserAuth
 
   @doc """
@@ -260,7 +261,7 @@ defmodule YouWeb.WebAuthnController do
 
       conn
       |> put_session(:webauthn_challenge, nil)
-      |> complete_login(user)
+      |> complete_login(user, auth_data)
     else
       {:error, reason} -> refuse_login(conn, who, reason)
     end
@@ -296,8 +297,20 @@ defmodule YouWeb.WebAuthnController do
     )
   end
 
+  # A passkey stands alone only when the authenticator verified the user.
+  # Without that, it proves possession only, and the account's second factor
+  # applies.
+  defp complete_login(conn, user, %{flag_user_verified: true}), do: finish_login(conn, user)
+
+  defp complete_login(conn, user, _auth_data) do
+    case SecondFactor.pending(conn, user) do
+      {:challenge, conn, path} -> json(conn, %{redirect: path})
+      :none -> finish_login(conn, user)
+    end
+  end
+
   # Reads the session before create_user_session/2 renews it.
-  defp complete_login(conn, user) do
+  defp finish_login(conn, user) do
     next_page =
       if OAuthFlow.safe_callback_url(conn),
         do: AppBranding.login_path(conn),

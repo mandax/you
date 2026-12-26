@@ -1,6 +1,10 @@
 defmodule YouWeb.WebAuthnControllerTest do
   use YouWeb.ConnCase, async: false
 
+  # The flags of the authenticator data in an assertion.
+  @user_present 0b00000001
+  @user_verified 0b00000101
+
   # Hiding the passkey button is not gating: the endpoints are reachable
   # directly, so they have to reject a disabled method themselves. These cover
   # the three states — no app in flight, an app that allows passkeys, and each
@@ -495,6 +499,69 @@ defmodule YouWeb.WebAuthnControllerTest do
     end
   end
 
+  # A passkey stands alone because the authenticator verifies the user. A
+  # security key without a PIN proves possession only.
+  describe "a log in without user verification" do
+    setup do
+      user = You.AccountsFixtures.user_fixture()
+      {credential_id, private_key} = add_passkey(user)
+      %{user: user, log_in: &log_in_with_passkey(&1, credential_id, private_key, &2)}
+    end
+
+    test "meets the TOTP of the account, then goes back to the app", %{
+      conn: conn,
+      user: user,
+      log_in: log_in
+    } do
+      {:ok, setup} = You.Accounts.generate_totp_setup(user)
+      code = NimbleTOTP.verification_code(setup.secret)
+      {:ok, _result} = You.Accounts.enable_totp(setup.user, code)
+
+      {:ok, app, _secret} =
+        You.Admin.create_app(%{
+          slug: "pk-totp",
+          name: "Passkey TOTP",
+          callback_url: "https://pk-totp.example.com/cb"
+        })
+
+      conn =
+        conn
+        |> init_test_session(callback_url: app.callback_url)
+        |> from_browser()
+        |> log_in.(@user_present)
+
+      assert json_response(conn, 200) == %{"redirect" => ~p"/users/log-in/totp"}
+      refute get_session(conn, :user_token)
+
+      conn = conn |> recycle() |> put_req_header("accept", "text/html")
+      conn = post(conn, ~p"/users/log-in/totp", %{"totp" => %{"code" => code}})
+      assert redirected_to(conn) =~ "https://pk-totp.example.com/cb?code="
+    end
+
+    test "meets the emailed code of the account", %{conn: conn, user: user, log_in: log_in} do
+      {:ok, _user} = You.Accounts.enable_email_2fa(user)
+      conn = conn |> from_browser() |> log_in.(@user_present)
+
+      assert json_response(conn, 200) == %{"redirect" => ~p"/users/log-in/email-2fa"}
+      refute get_session(conn, :user_token)
+    end
+
+    test "is complete when the account has no second factor", %{conn: conn, log_in: log_in} do
+      conn = conn |> from_browser() |> log_in.(@user_present)
+      assert get_session(conn, :user_token)
+    end
+
+    test "is not the rule: a verified user meets no second factor", %{
+      conn: conn,
+      user: user,
+      log_in: log_in
+    } do
+      {:ok, _user} = You.Accounts.enable_email_2fa(user)
+      conn = conn |> from_browser() |> log_in.(@user_verified)
+      assert get_session(conn, :user_token)
+    end
+  end
+
   defp audit_events do
     test_pid = self()
     handler_id = "passkey-audit-#{System.unique_integer([:positive])}"
@@ -542,14 +609,14 @@ defmodule YouWeb.WebAuthnControllerTest do
     |> put_req_header("content-type", "application/json")
   end
 
-  defp log_in_with_passkey(conn, credential_id, private_key) do
+  defp log_in_with_passkey(conn, credential_id, private_key, flags \\ @user_verified) do
     conn = post(conn, ~p"/users/log-in/passkey/start", "{}")
     assert %{"publicKey" => %{"challenge" => challenge}} = json_response(conn, 200)
 
     post(
       recycle_browser(conn),
       ~p"/users/log-in/passkey/finish",
-      Jason.encode!(assertion(credential_id, private_key, challenge))
+      Jason.encode!(assertion(credential_id, private_key, challenge, flags))
     )
   end
 
@@ -583,9 +650,9 @@ defmodule YouWeb.WebAuthnControllerTest do
     })
   end
 
-  defp assertion(credential_id, private_key, challenge) do
+  defp assertion(credential_id, private_key, challenge, flags) do
     client_data = client_data("webauthn.get", challenge)
-    auth_data = :crypto.hash(:sha256, "example.com") <> <<0b00000101, 1::32>>
+    auth_data = :crypto.hash(:sha256, "example.com") <> <<flags, 1::32>>
     signed = auth_data <> :crypto.hash(:sha256, client_data)
 
     credential(credential_id, %{
