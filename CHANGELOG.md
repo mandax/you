@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.7.3](https://github.com/mandax/you/compare/v0.7.2...v0.7.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* make passkey registration and passkey log in work in a browser ([#207](https://github.com/mandax/you/issues/207)) ([7fbec74](https://github.com/mandax/you/commit/7fbec746963f9d3bfdaa9834ffffc4b12543493e))
+
 ## [0.7.2](https://github.com/mandax/you/compare/v0.7.1...v0.7.2) (2026-12-26)
 
 
