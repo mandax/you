@@ -313,7 +313,7 @@ defmodule YouWeb.WebAuthnController do
   defp complete_login(conn, user, %{flag_user_verified: true}), do: finish_login(conn, user)
 
   defp complete_login(conn, user, _auth_data) do
-    case SecondFactor.pending(conn, user) do
+    case SecondFactor.start_challenge(conn, user) do
       {:challenge, conn, path} -> json(conn, %{redirect: path})
       :none -> finish_login(conn, user)
     end

@@ -105,7 +105,7 @@ server {
 over TLS.
 
 Set `TRUSTED_PROXY_HOPS` to match whichever of these you put in front, or the
-login/registration/password-reset/2FA rate limits key on this proxy's one
+login/registration/password-reset/2FA/passkey rate limits key on this proxy's one
 address instead of each caller's. It is **not** always `1` — Caddy or nginx
 alone, reached directly, is `1`, but Cloudflare's proxy (the orange cloud) in
 front of that same Caddy or nginx is a *second* appending hop, so `2`. See

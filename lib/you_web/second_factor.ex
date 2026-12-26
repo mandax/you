@@ -43,33 +43,37 @@ defmodule YouWeb.SecondFactor do
 
   @doc """
   Returns `{:challenge, conn}` redirecting to the second factor the account is
-  enrolled in, or `:none` when it has none.
+  enrolled in, or `:none` when it has none. See `start_challenge/2`.
   """
   def challenge(conn, user) do
-    with {:challenge, conn, path} <- pending(conn, user) do
+    with {:challenge, conn, path} <- start_challenge(conn, user) do
       {:challenge, redirect(conn, to: path)}
     end
   end
 
   @doc """
-  Like `challenge/2`, but returns `{:challenge, conn, path}` and leaves the
-  response to the caller. For a caller that answers `fetch` with JSON.
+  Starts the challenge as `challenge/2` does, but returns
+  `{:challenge, conn, path}` and leaves the response to the caller. For a caller
+  that answers `fetch` with JSON.
+
+  For an account with email 2FA, each call sends an email with a new code, and
+  the code of an earlier email is no longer valid.
 
   The pending user is stashed in the session rather than logged in, so the
   challenge pages have someone to verify without the browser holding a session
   that already counts as authenticated.
   """
-  def pending(conn, user)
+  def start_challenge(conn, user)
 
-  def pending(conn, %{totp_enabled: true} = user) do
+  def start_challenge(conn, %{totp_enabled: true} = user) do
     {:challenge, put_session(conn, :totp_user_id, user.id), ~p"/users/log-in/totp"}
   end
 
-  def pending(conn, %{email_2fa_enabled: true} = user) do
+  def start_challenge(conn, %{email_2fa_enabled: true} = user) do
     Accounts.send_email_2fa_code(user)
 
     {:challenge, put_session(conn, :email_2fa_user_id, user.id), ~p"/users/log-in/email-2fa"}
   end
 
-  def pending(_conn, _user), do: :none
+  def start_challenge(_conn, _user), do: :none
 end
