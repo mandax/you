@@ -214,7 +214,7 @@ folder goes into the build only when that file names it.
 
 ### Arm64 / Apple Silicon
 
-The Dockerfile uses `hexpm/elixir:1.19.5-erlang-28.5.0.5-alpine-3.24.1` which supports
+The Dockerfile uses `hexpm/elixir:1.19.7-erlang-28.5.0.11-alpine-3.24.4` which supports
 both `linux/amd64` and `linux/arm64`. Build natively:
 
 ```bash
