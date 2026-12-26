@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.7.1](https://github.com/mandax/you/compare/v0.7.0...v0.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **docker:** update Erlang so that the image starts on processors with a large signal stack ([#203](https://github.com/mandax/you/issues/203)) ([6c0597e](https://github.com/mandax/you/commit/6c0597e147a5ddce0b1ebd6b2ce6389aed1ca0cc))
+
 ## [0.7.0](https://github.com/mandax/you/compare/v0.6.2...v0.7.0) (2026-12-26)
 
 
