@@ -234,41 +234,66 @@ defmodule YouWeb.WebAuthnController do
   consent page first.
   """
   def finish_authentication(conn, params) do
-    with challenge when not is_nil(challenge) <- get_session(conn, :webauthn_challenge),
-         raw_id <- decode_param(params["rawId"] || params["id"]),
-         {:ok, raw_id} <- raw_id,
-         passkey when not is_nil(passkey) <- Accounts.get_passkey_by_credential_id(raw_id),
-         {:ok, user} <- load_user(passkey),
-         cdj <- decode_param(get_in(params, ["response", "clientDataJSON"])),
-         {:ok, cdj} <- cdj,
-         auth_data_bin <- decode_param(get_in(params, ["response", "authenticatorData"])),
-         {:ok, auth_data_bin} <- auth_data_bin,
-         sig <- decode_param(get_in(params, ["response", "signature"])),
-         {:ok, sig} <- sig,
-         cose_key <- Passkey.decode_cose_key(passkey.public_key),
+    with {:ok, challenge} <- fetch_challenge(conn),
+         {:ok, raw_id} <- decode_param(params["rawId"] || params["id"]),
+         {:ok, passkey} <- fetch_passkey(raw_id),
+         {:ok, user} <- load_user(passkey) do
+      verify_assertion(conn, params, challenge, passkey, user)
+    else
+      {:error, reason} -> refuse_login(conn, %{}, reason)
+    end
+  end
+
+  defp verify_assertion(conn, params, challenge, passkey, user) do
+    response = Map.get(params, "response", %{})
+    raw_id = passkey.credential_id
+    who = %{user_id: user.id, email: user.email}
+
+    with {:ok, cdj} <- decode_param(response["clientDataJSON"]),
+         {:ok, auth_data_bin} <- decode_param(response["authenticatorData"]),
+         {:ok, sig} <- decode_param(response["signature"]),
+         cose_key = Passkey.decode_cose_key(passkey.public_key),
          {:ok, auth_data} <-
            Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}]) do
       Accounts.update_passkey_sign_count(passkey, auth_data.sign_count)
+      audit_login(conn, Map.put(who, :result, :success))
 
       conn
       |> put_session(:webauthn_challenge, nil)
       |> complete_login(user)
     else
-      nil ->
-        conn
-        |> put_status(400)
-        |> json(%{error: "No challenge in session. Please start again."})
-
-      {:error, reason} ->
-        conn
-        |> put_status(401)
-        |> json(%{error: "Authentication failed", reason: inspect(reason)})
-
-      _ ->
-        conn
-        |> put_status(401)
-        |> json(%{error: "Authentication failed"})
+      {:error, reason} -> refuse_login(conn, who, reason)
     end
+  end
+
+  defp refuse_login(conn, who, reason) do
+    audit_login(conn, Map.merge(who, %{result: :failure, reason: audit_reason(reason)}))
+    login_error(conn, reason)
+  end
+
+  defp login_error(conn, :no_challenge) do
+    conn
+    |> put_status(400)
+    |> json(%{error: "No challenge in session. Please start again."})
+  end
+
+  defp login_error(conn, reason) do
+    conn
+    |> put_status(401)
+    |> json(%{error: "Authentication failed", reason: inspect(reason)})
+  end
+
+  # An error of Wax is an exception that can hold data of the ceremony, so the
+  # event gets a fixed reason.
+  defp audit_reason(reason) when is_atom(reason), do: reason
+  defp audit_reason(_exception), do: :verification_failed
+
+  defp audit_login(conn, metadata) do
+    :telemetry.execute(
+      [:you, :audit, :login, :attempt],
+      %{},
+      Map.merge(metadata, %{method: "passkey", request_host_claimed: conn.host})
+    )
   end
 
   # Reads the session before create_user_session/2 renews it.
@@ -336,6 +361,20 @@ defmodule YouWeb.WebAuthnController do
     case Base.url_decode64(value, padding: false) do
       {:ok, decoded} -> {:ok, decoded}
       :error -> {:error, :invalid_base64}
+    end
+  end
+
+  defp fetch_challenge(conn) do
+    case get_session(conn, :webauthn_challenge) do
+      nil -> {:error, :no_challenge}
+      challenge -> {:ok, challenge}
+    end
+  end
+
+  defp fetch_passkey(credential_id) do
+    case Accounts.get_passkey_by_credential_id(credential_id) do
+      nil -> {:error, :unknown_credential}
+      passkey -> {:ok, passkey}
     end
   end
 

@@ -334,17 +334,7 @@ defmodule YouWeb.WebAuthnControllerTest do
 
       {:ok, _app} = You.Admin.update_app(app, %{"first_party" => true})
 
-      {<<4, x::binary-32, y::binary-32>>, private_key} =
-        :crypto.generate_key(:ecdh, :secp256r1)
-
-      credential_id = :crypto.strong_rand_bytes(16)
-
-      {:ok, _passkey} =
-        You.Accounts.register_passkey(user, %{
-          credential_id: credential_id,
-          public_key: %{1 => 2, 3 => -7, -1 => 1, -2 => x, -3 => y},
-          sign_count: 0
-        })
+      {credential_id, private_key} = add_passkey(user)
 
       conn =
         anonymous
@@ -416,6 +406,123 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert [_] = get_resp_header(conn, "content-security-policy")
       assert ["nosniff"] = get_resp_header(conn, "x-content-type-options")
     end
+  end
+
+  describe "audit events" do
+    setup :register_and_log_in_user
+
+    setup %{conn: conn} do
+      audit_events()
+      %{conn: from_browser(conn), anonymous: from_browser(build_conn())}
+    end
+
+    test "a log in", %{user: user, anonymous: anonymous} do
+      {credential_id, private_key} = add_passkey(user)
+      assert_receive {[:account, :update], _added}
+
+      assert anonymous |> log_in_with_passkey(credential_id, private_key) |> json_response(200)
+
+      assert_receive {[:login, :attempt], event}
+
+      assert event == %{
+               user_id: user.id,
+               email: user.email,
+               method: "passkey",
+               result: :success,
+               request_host_claimed: "www.example.com"
+             }
+
+      refute_received {[:login, :attempt], _event}
+    end
+
+    test "a log in with a wrong signature", %{user: user, anonymous: anonymous} do
+      {credential_id, _private_key} = add_passkey(user)
+      {_public_key, other_key} = :crypto.generate_key(:ecdh, :secp256r1)
+
+      conn = log_in_with_passkey(anonymous, credential_id, other_key)
+      assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+      refute get_session(conn, :user_token)
+
+      assert_receive {[:login, :attempt], event}
+
+      assert event == %{
+               user_id: user.id,
+               email: user.email,
+               method: "passkey",
+               result: :failure,
+               reason: :verification_failed,
+               request_host_claimed: "www.example.com"
+             }
+    end
+
+    test "a log in with an unknown passkey", %{anonymous: anonymous} do
+      {_public_key, private_key} = :crypto.generate_key(:ecdh, :secp256r1)
+      conn = log_in_with_passkey(anonymous, "unknown", private_key)
+      assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+
+      assert_receive {[:login, :attempt], event}
+
+      assert event == %{
+               method: "passkey",
+               result: :failure,
+               reason: :unknown_credential,
+               request_host_claimed: "www.example.com"
+             }
+    end
+
+    test "a log in without a challenge", %{anonymous: anonymous} do
+      conn = post(anonymous, ~p"/users/log-in/passkey/finish", "{}")
+      assert %{"error" => "No challenge in session" <> _} = json_response(conn, 400)
+
+      assert_receive {[:login, :attempt], %{result: :failure, reason: :no_challenge}}
+    end
+
+    test "a user adds and removes a passkey", %{conn: conn, user: user} do
+      add_passkey(user)
+      assert_receive {[:account, :update], added}
+      assert added == %{user_id: user.id, action: "add_passkey"}
+
+      [passkey] = You.Accounts.list_user_passkeys(user)
+      path = ~p"/users/settings/passkeys/#{passkey.id}"
+      html = put_req_header(conn, "accept", "text/html")
+
+      assert html |> delete(path) |> redirected_to() == ~p"/users/settings/passkeys"
+      assert_receive {[:account, :update], removed}
+      assert removed == %{user_id: user.id, action: "remove_passkey"}
+
+      delete(html, path)
+      refute_received {[:account, :update], _event}
+    end
+  end
+
+  defp audit_events do
+    test_pid = self()
+    handler_id = "passkey-audit-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach_many(
+      handler_id,
+      [[:you, :audit, :login, :attempt], [:you, :audit, :account, :update]],
+      fn [:you, :audit | event], _measurements, metadata, _config ->
+        send(test_pid, {event, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+  end
+
+  defp add_passkey(user) do
+    {<<4, x::binary-32, y::binary-32>>, private_key} = :crypto.generate_key(:ecdh, :secp256r1)
+    credential_id = :crypto.strong_rand_bytes(16)
+
+    {:ok, _passkey} =
+      You.Accounts.register_passkey(user, %{
+        credential_id: credential_id,
+        public_key: %{1 => 2, 3 => -7, -1 => 1, -2 => x, -3 => y},
+        sign_count: 0
+      })
+
+    {credential_id, private_key}
   end
 
   defp limit(limits) do

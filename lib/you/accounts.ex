@@ -1426,9 +1426,14 @@ defmodule You.Accounts do
         attrs
       end
 
-    %Passkey{}
-    |> Passkey.changeset(Map.put(attrs, :user_id, user_id))
-    |> Repo.insert()
+    result =
+      %Passkey{}
+      |> Passkey.changeset(Map.put(attrs, :user_id, user_id))
+      |> Repo.insert()
+
+    with {:ok, _passkey} <- result, do: audit_passkey(user_id, "add_passkey")
+
+    result
   end
 
   @doc """
@@ -1450,10 +1455,19 @@ defmodule You.Accounts do
   deleted, `{0, nil}` if not found (or not owned by this user).
   """
   def delete_user_passkey(%User{id: user_id}, passkey_id) do
-    Repo.delete_all(
-      from p in Passkey,
-        where: p.id == ^passkey_id and p.user_id == ^user_id
-    )
+    result =
+      Repo.delete_all(
+        from p in Passkey,
+          where: p.id == ^passkey_id and p.user_id == ^user_id
+      )
+
+    with {1, _} <- result, do: audit_passkey(user_id, "remove_passkey")
+
+    result
+  end
+
+  defp audit_passkey(user_id, action) do
+    :telemetry.execute([:you, :audit, :account, :update], %{}, %{user_id: user_id, action: action})
   end
 
   ## Token helper
