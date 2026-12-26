@@ -389,6 +389,33 @@ defmodule YouWeb.WebAuthnControllerTest do
       end
     end
 
+    test "start of a log in refuses an email that is not text", %{anonymous: anonymous} do
+      for email <- [%{}, [], 1] do
+        conn = post(anonymous, ~p"/users/log-in/passkey/start", Jason.encode!(%{email: email}))
+        assert %{"error" => _} = json_response(conn, 400)
+      end
+    end
+
+    @tag :capture_log
+    test "a registration refuses malformed input", %{conn: conn} do
+      {public_key, _private_key} = :crypto.generate_key(:ecdh, :secp256r1)
+      valid = attestation("id", public_key, "challenge")
+
+      malformed = [
+        %{valid | response: "x"},
+        %{valid | rawId: 1},
+        put_in(valid.response.attestationObject, encode("x")),
+        put_in(valid.response.clientDataJSON, encode("{}"))
+      ]
+
+      for body <- malformed do
+        started = post(conn, ~p"/users/settings/passkeys/register/start")
+        path = ~p"/users/settings/passkeys/register/finish"
+        finished = post(recycle_browser(started), path, Jason.encode!(body))
+        assert %{"error" => "Registration failed"} = json_response(finished, 400)
+      end
+    end
+
     test "each route refuses a request without a CSRF token", %{conn: conn} do
       conn = put_private(conn, :plug_skip_csrf_protection, false)
 
@@ -523,6 +550,36 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert %{"error" => "No challenge in session" <> _} = json_response(conn, 400)
 
       assert_receive {[:login, :attempt], %{result: :failure, reason: :no_challenge}}
+    end
+
+    @tag :capture_log
+    test "a log in with malformed input", %{user: user, anonymous: anonymous} do
+      {credential_id, private_key} = add_passkey(user)
+      valid = assertion(credential_id, private_key, "challenge", @user_verified)
+      challenge_json = Jason.encode!(%{type: "webauthn.get", challenge: 1})
+
+      malformed = [
+        %{valid | response: "x"},
+        %{valid | response: ["x"]},
+        %{valid | rawId: 1},
+        %{valid | rawId: %{}},
+        put_in(valid.response.signature, 1),
+        put_in(valid.response.signature, encode("x")),
+        put_in(valid.response.authenticatorData, encode("x")),
+        put_in(valid.response.clientDataJSON, encode("{}")),
+        put_in(valid.response.clientDataJSON, encode("[]")),
+        put_in(valid.response.clientDataJSON, encode(challenge_json))
+      ]
+
+      for body <- malformed do
+        conn = post(anonymous, ~p"/users/log-in/passkey/start", "{}")
+        path = ~p"/users/log-in/passkey/finish"
+        conn = post(recycle_browser(conn), path, Jason.encode!(body))
+
+        assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+        assert_receive {[:login, :attempt], %{result: :failure, reason: reason}}
+        assert is_atom(reason)
+      end
     end
 
     test "a user adds and removes a passkey", %{conn: conn, user: user} do

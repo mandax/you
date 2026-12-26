@@ -3,6 +3,8 @@ defmodule YouWeb.WebAuthnController do
 
   import YouWeb.AuthMethods, only: [enabled?: 2]
 
+  require Logger
+
   alias You.Accounts
   alias You.Accounts.Passkey
   alias YouWeb.OAuthFlow
@@ -124,14 +126,12 @@ defmodule YouWeb.WebAuthnController do
     user = conn.assigns.current_scope.user
 
     with challenge when not is_nil(challenge) <- get_session(conn, :webauthn_challenge),
-         raw_id <- decode_param(params["rawId"] || params["id"]),
-         {:ok, raw_id} <- raw_id,
-         att_obj <- decode_param(get_in(params, ["response", "attestationObject"])),
-         {:ok, att_obj} <- att_obj,
-         cdj <- decode_param(get_in(params, ["response", "clientDataJSON"])),
-         {:ok, cdj} <- cdj,
+         {:ok, raw_id} <- decode_param(params["rawId"] || params["id"]),
+         {:ok, att_obj} <- decode_response(params, "attestationObject"),
+         {:ok, cdj} <- decode_response(params, "clientDataJSON"),
          :ok <- reject_duplicate(raw_id),
-         {:ok, {auth_data, _attestation}} <- Wax.register(att_obj, cdj, challenge) do
+         {:ok, {auth_data, _attestation}} <-
+           guard_wax(fn -> Wax.register(att_obj, cdj, challenge) end) do
       cose_key = auth_data.attested_credential_data.credential_public_key
       aaguid = auth_data.attested_credential_data.aaguid
 
@@ -171,6 +171,15 @@ defmodule YouWeb.WebAuthnController do
   If an `email` param is provided, only that user's passkeys are offered as
   `allowCredentials`. Otherwise the browser may use any discoverable credential.
   """
+  def start_authentication(conn, params)
+
+  def start_authentication(conn, %{"email" => email})
+      when not is_binary(email) and not is_nil(email) do
+    conn
+    |> put_status(400)
+    |> json(%{error: "The email is not valid."})
+  end
+
   def start_authentication(conn, params) do
     passkeys =
       if email = params["email"] do
@@ -246,16 +255,17 @@ defmodule YouWeb.WebAuthnController do
   end
 
   defp verify_assertion(conn, params, challenge, passkey, user) do
-    response = Map.get(params, "response", %{})
     raw_id = passkey.credential_id
     who = %{user_id: user.id, email: user.email}
 
-    with {:ok, cdj} <- decode_param(response["clientDataJSON"]),
-         {:ok, auth_data_bin} <- decode_param(response["authenticatorData"]),
-         {:ok, sig} <- decode_param(response["signature"]),
+    with {:ok, cdj} <- decode_response(params, "clientDataJSON"),
+         {:ok, auth_data_bin} <- decode_response(params, "authenticatorData"),
+         {:ok, sig} <- decode_response(params, "signature"),
          cose_key = Passkey.decode_cose_key(passkey.public_key),
          {:ok, auth_data} <-
-           Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}]) do
+           guard_wax(fn ->
+             Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}])
+           end) do
       Accounts.update_passkey_sign_count(passkey, auth_data.sign_count)
       audit_login(conn, Map.put(who, :result, :success))
 
@@ -373,6 +383,21 @@ defmodule YouWeb.WebAuthnController do
       {:ok, decoded} -> {:ok, decoded}
       :error -> {:error, :invalid_base64}
     end
+  end
+
+  defp decode_param(_value), do: {:error, :malformed}
+
+  defp decode_response(%{"response" => %{} = response}, key), do: decode_param(response[key])
+  defp decode_response(_params, _key), do: {:error, :malformed}
+
+  # Wax raises on some malformed input, for example client data without a type.
+  # The log gets only the name of the exception: its text can quote the input.
+  defp guard_wax(ceremony) do
+    ceremony.()
+  rescue
+    error ->
+      Logger.warning("Wax refused a ceremony with #{inspect(error.__struct__)}")
+      {:error, :malformed}
   end
 
   defp fetch_challenge(conn) do
