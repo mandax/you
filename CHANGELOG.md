@@ -10,6 +10,17 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.7.0](https://github.com/mandax/you/compare/v0.6.2...v0.7.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* Read "Upgrade from version 0.6.2 or older" in `docs/ops/deploy.md` before you upgrade. The audit files move from `/app/priv/log` in the container to `/var/log/you`: copy the old files out first, and get the new `docker-compose.yml`, which adds the `you-logs` volume. A host folder on `/var/log/you` must belong to `10001:10001`. The app cannot write to `/app`, so `DATABASE_PATH` must be an absolute path in a volume. The image does not have `bash` and `openssl`.
+
+### Bug Fixes
+
+* write the audit files to /var/log/you and build the image on Alpine 3.24 ([ac0440b](https://github.com/mandax/you/commit/ac0440bdcd75c03b1f61acec5e3e499b2e5fa62d))
+
 ## [0.6.2](https://github.com/mandax/you/compare/v0.6.1...v0.6.2) (2026-12-16)
 
 
