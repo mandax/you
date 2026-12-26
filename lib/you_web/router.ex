@@ -57,6 +57,16 @@ defmodule YouWeb.Router do
     plug YouWeb.Plugs.RateLimit, key: :login
   end
 
+  # The two requests of a ceremony (start and finish) share one bucket. It is
+  # apart from the bucket of the password log in.
+  pipeline :rate_limit_passkey_login do
+    plug YouWeb.Plugs.RateLimit, key: :passkey_login
+  end
+
+  pipeline :rate_limit_passkey_registration do
+    plug YouWeb.Plugs.RateLimit, key: :passkey_registration
+  end
+
   pipeline :rate_limit_registration do
     plug YouWeb.Plugs.RateLimit, key: :registration
   end
@@ -348,7 +358,12 @@ defmodule YouWeb.Router do
   end
 
   scope "/", YouWeb do
-    pipe_through [:browser_json, :canonical_host_redirect, :require_authenticated_user]
+    pipe_through [
+      :browser_json,
+      :canonical_host_redirect,
+      :require_authenticated_user,
+      :rate_limit_passkey_registration
+    ]
 
     post "/users/settings/passkeys/register/start", WebAuthnController, :start_registration
     post "/users/settings/passkeys/register/finish", WebAuthnController, :finish_registration
@@ -419,7 +434,7 @@ defmodule YouWeb.Router do
   end
 
   scope "/", YouWeb do
-    pipe_through :browser_json
+    pipe_through [:browser_json, :rate_limit_passkey_login]
 
     post "/users/log-in/passkey/start", WebAuthnController, :start_authentication
     post "/users/log-in/passkey/finish", WebAuthnController, :finish_authentication

@@ -73,6 +73,16 @@ function credentialToJson(cred) {
   return json
 }
 
+// Build the error that the page shows for a refused request.
+async function responseError(res, fallback) {
+  if (res.status === 429) {
+    const seconds = res.headers.get("Retry-After")
+    return new Error(`Too many attempts. Try again in ${seconds} seconds.`)
+  }
+  const {error} = await res.json().catch(() => ({}))
+  return new Error(error || `${fallback}: ${res.status}`)
+}
+
 // ── Registration ────────────────────────────────────
 
 export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
@@ -85,8 +95,7 @@ export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
     },
   })
   if (!startRes.ok) {
-    const err = await startRes.json().catch(() => ({}))
-    throw new Error(err.error || `Failed to start registration: ${startRes.status}`)
+    throw await responseError(startRes, "Failed to start registration")
   }
   const options = await startRes.json()
 
@@ -110,8 +119,7 @@ export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
     body: JSON.stringify(body),
   })
   if (!finishRes.ok) {
-    const err = await finishRes.json().catch(() => ({}))
-    throw new Error(err.error || `Registration failed: ${finishRes.status}`)
+    throw await responseError(finishRes, "Registration failed")
   }
   return await finishRes.json()
 }
@@ -134,8 +142,7 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
     body,
   })
   if (!startRes.ok) {
-    const err = await startRes.json().catch(() => ({}))
-    throw new Error(err.error || `Failed to start authentication: ${startRes.status}`)
+    throw await responseError(startRes, "Failed to start authentication")
   }
   const options = await startRes.json()
 
@@ -157,8 +164,7 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
   })
 
   if (!finishRes.ok) {
-    const err = await finishRes.json().catch(() => ({}))
-    throw new Error(err.error || `Authentication failed: ${finishRes.status}`)
+    throw await responseError(finishRes, "Authentication failed")
   }
 
   // 4. Go to the page that the server names

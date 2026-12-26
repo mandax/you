@@ -376,6 +376,39 @@ defmodule YouWeb.WebAuthnControllerTest do
       end
     end
 
+    test "the log in routes share a rate limit of their own and answer in JSON", %{
+      anonymous: anonymous
+    } do
+      limit(%{passkey_login: {2, 60_000}, login: {1, 60_000}})
+
+      assert anonymous |> post(~p"/users/log-in/passkey/start", "{}") |> json_response(200)
+      assert anonymous |> post(~p"/users/log-in/passkey/finish", "{}") |> json_response(400)
+
+      for path <- [~p"/users/log-in/passkey/start", ~p"/users/log-in/passkey/finish"] do
+        conn = post(anonymous, path, "{}")
+        assert json_response(conn, 429) == %{"error" => "rate_limited"}
+        assert [_] = get_resp_header(conn, "retry-after")
+      end
+
+      # The budget of the password log in is still full.
+      params = %{"user" => %{"email" => "no-one@example.com", "password" => "wrong"}}
+      assert build_conn() |> post(~p"/users/log-in", params) |> html_response(200)
+    end
+
+    test "the registration routes share a rate limit of their own", %{conn: conn} do
+      limit(%{passkey_registration: {1, 60_000}})
+      assert conn |> post(~p"/users/settings/passkeys/register/start") |> json_response(200)
+
+      for path <- [
+            ~p"/users/settings/passkeys/register/start",
+            ~p"/users/settings/passkeys/register/finish"
+          ] do
+        assert conn |> post(path, "{}") |> json_response(429) == %{"error" => "rate_limited"}
+      end
+
+      assert conn |> post(~p"/users/log-in/passkey/start", "{}") |> json_response(200)
+    end
+
     test "the responses keep the secure browser headers", %{anonymous: anonymous} do
       conn = post(anonymous, ~p"/users/log-in/passkey/start", "{}")
 
@@ -383,6 +416,17 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert [_] = get_resp_header(conn, "content-security-policy")
       assert ["nosniff"] = get_resp_header(conn, "x-content-type-options")
     end
+  end
+
+  defp limit(limits) do
+    original = Application.get_env(:you, YouWeb.RateLimit)
+    Application.put_env(:you, YouWeb.RateLimit, limits)
+    :ets.delete_all_objects(YouWeb.RateLimit)
+
+    on_exit(fn ->
+      Application.put_env(:you, YouWeb.RateLimit, original)
+      :ets.delete_all_objects(YouWeb.RateLimit)
+    end)
   end
 
   defp from_browser(conn) do
