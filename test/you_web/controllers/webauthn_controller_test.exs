@@ -5,6 +5,9 @@ defmodule YouWeb.WebAuthnControllerTest do
   @user_present 0b00000001
   @user_verified 0b00000101
 
+  # So long that no window ends in the middle of a rate limit test.
+  @window :timer.hours(24 * 365)
+
   # Hiding the passkey button is not gating: the endpoints are reachable
   # directly, so they have to reject a disabled method themselves. These cover
   # the three states — no app in flight, an app that allows passkeys, and each
@@ -432,7 +435,7 @@ defmodule YouWeb.WebAuthnControllerTest do
     test "the log in routes share a rate limit of their own and answer in JSON", %{
       anonymous: anonymous
     } do
-      limit(%{passkey_login: {2, 60_000}, login: {1, 60_000}})
+      limit(%{passkey_login: {2, @window}, login: {1, @window}})
 
       assert anonymous |> post(~p"/users/log-in/passkey/start", "{}") |> json_response(200)
       assert anonymous |> post(~p"/users/log-in/passkey/finish", "{}") |> json_response(400)
@@ -449,7 +452,7 @@ defmodule YouWeb.WebAuthnControllerTest do
     end
 
     test "the registration routes share a rate limit of their own", %{conn: conn} do
-      limit(%{passkey_registration: {1, 60_000}})
+      limit(%{passkey_registration: {1, @window}})
       assert conn |> post(~p"/users/settings/passkeys/register/start") |> json_response(200)
 
       for path <- [
@@ -614,9 +617,10 @@ defmodule YouWeb.WebAuthnControllerTest do
       user: user,
       log_in: log_in
     } do
+      # A recovery code does not depend on the clock, as a TOTP code does.
       {:ok, setup} = You.Accounts.generate_totp_setup(user)
-      code = NimbleTOTP.verification_code(setup.secret)
-      {:ok, _result} = You.Accounts.enable_totp(setup.user, code)
+      {:ok, user} = setup.user |> Ecto.Changeset.change(totp_enabled: true) |> You.Repo.update()
+      {:ok, [code | _]} = You.Accounts.regenerate_recovery_codes(user)
 
       {:ok, app, _secret} =
         You.Admin.create_app(%{
@@ -635,7 +639,7 @@ defmodule YouWeb.WebAuthnControllerTest do
       refute get_session(conn, :user_token)
 
       conn = conn |> recycle() |> put_req_header("accept", "text/html")
-      conn = post(conn, ~p"/users/log-in/totp", %{"totp" => %{"code" => code}})
+      conn = post(conn, ~p"/users/log-in/totp/recovery", %{"recovery" => %{"code" => code}})
       assert redirected_to(conn) =~ "https://pk-totp.example.com/cb?code="
     end
 
