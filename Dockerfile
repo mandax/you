@@ -12,6 +12,7 @@
 #     -e SECRET_KEY_BASE=$(mix phx.gen.secret) \
 #     -e PHX_HOST=you.example.com \
 #     -v you-data:/data/you \
+#     -v you-logs:/var/log/you \
 #     -p 4000:4000 \
 #     ghcr.io/mandax/you:latest
 #
@@ -26,13 +27,16 @@
 # =============================================================================
 
 # ---- Build stage ----
-FROM hexpm/elixir:1.19.5-erlang-28.5.0.1-alpine-3.21.7 AS builder
+# The two images have the same Alpine release, so the NIFs and the Erlang VM
+# run on the musl and OpenSSL that they were built with. Update both together.
+FROM hexpm/elixir:1.19.5-erlang-28.5.0.5-alpine-3.24.1@sha256:45ce5ec31b04d8ecdacd264f5419a591fb3ec0ea40be1c87a89b93aa170bc229 AS builder
 
 # build-base/git for native deps. The tailwind and esbuild hex packages
 # download their own standalone binaries, so the image needs no Node.
 RUN apk add --no-cache build-base git
 
 WORKDIR /app
+ENV MIX_ENV=prod
 
 # Install Hex + Rebar (cached)
 RUN mix local.hex --force && mix local.rebar --force
@@ -44,64 +48,69 @@ RUN mix deps.get --only prod
 # Copy the compile-time config before the deps compile, so a change to the
 # application code does not compile the deps or download the asset tools again.
 COPY config/config.exs config/prod.exs config/tailwind.sha256 config/
-RUN MIX_ENV=prod mix deps.compile
+RUN mix deps.compile
 
 # Download the tailwind and esbuild binaries (cached with the deps). Then stop
 # the build when the Tailwind binary does not match a hash in
 # config/tailwind.sha256: the download has no other integrity check.
-RUN MIX_ENV=prod mix assets.setup
+RUN mix assets.setup
 RUN grep "  $(ls _build/tailwind-*)\$" config/tailwind.sha256 > /tmp/tailwind.sha256 && \
   sha256sum -c /tmp/tailwind.sha256
 
-# Copy the rest of the application
-COPY assets assets
-COPY lib lib
 COPY priv priv
-COPY config config
-COPY rel rel
+COPY lib lib
+RUN mix compile
 
 # Build assets in the image (compile → tailwind → esbuild → digest), so the
-# CSS/JS bundles are produced here rather than committed. Then cut the release.
-RUN MIX_ENV=prod mix assets.deploy
-RUN MIX_ENV=prod mix release
+# CSS/JS bundles are produced here rather than committed.
+COPY assets assets
+RUN mix assets.deploy
+
+# Only the release reads these files, so a change to them compiles nothing.
+# The image is public, so it does not keep the cookie of the build:
+# rel/env.sh.eex always sets a cookie before the release looks for that file.
+COPY config/runtime.exs config/
+COPY rel rel
+RUN mix release && rm _build/prod/rel/you/releases/COOKIE
 
 # ---- Runtime stage ----
-FROM alpine:3.21.7 AS runtime
+FROM alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
-# Runtime dependencies: SQLite (backup/restore), libstdc++ (ERTS), ncurses, bash, openssl
-RUN apk add --no-cache \
-  bash \
-  libstdc++ \
-  ncurses-libs \
-  sqlite \
-  openssl \
-  curl \
-  ca-certificates
-
-# Create non-root user (UID 10001 to avoid conflicts with host UIDs)
-RUN addgroup -g 10001 you && \
-    adduser -D -u 10001 -G you you
-
-# Create data and log directories with world-writable perms
-# (these are typically volume mounts; 777 ensures any UID can write)
-RUN mkdir -p /data/you /var/log/you && \
-    chmod 777 /data/you /var/log/you
-
-# Copy only the release artifact — no source code
-COPY --from=builder /app/_build/prod/rel/you /app
-RUN chown -R you:you /app
+# libstdc++, ncurses-libs and libcrypto3: the Erlang VM. sqlite: the backup
+# command of docs/quickstart.md. curl: the health checks. `apk upgrade` gets
+# the fixes that are newer than the pinned base image.
+#
+# The folders of the volumes belong to UID 10001, and a new named volume copies
+# that owner.
+RUN apk upgrade --no-cache && \
+  apk add --no-cache \
+    ca-certificates \
+    curl \
+    libcrypto3 \
+    libstdc++ \
+    ncurses-libs \
+    sqlite && \
+  addgroup -g 10001 you && \
+  adduser -D -u 10001 -G you you && \
+  install -d -o you -g you -m 0750 /data/you /var/log/you
 
 WORKDIR /app
 
+# Copy only the release artifact — no source code. Root owns it, so the app
+# cannot change its own code.
+COPY --from=builder /app/_build/prod/rel/you ./
+
+ENV PORT=4000 \
+    PHX_SERVER=true \
+    RELEASE_TMP=/tmp \
+    ERL_CRASH_DUMP=/tmp/erl_crash.dump
+
+USER 10001:10001
+
 EXPOSE 4000
 
-ENV PORT=4000
-ENV PHX_SERVER=true
-
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD pgrep -f "beam.smp" > /dev/null || exit 1
-
-USER you
+  CMD curl -fsS -o /dev/null "http://localhost:${PORT}/" || exit 1
 
 ENTRYPOINT ["/app/bin/you"]
 CMD ["start"]

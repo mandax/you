@@ -214,6 +214,7 @@ defmodule YouWeb.LandingContent do
           -e SECRET_KEY_BASE=$(openssl rand -base64 48) \\
           -e PHX_HOST=you.example.com \\
           -v you-data:/data/you \\
+          -v you-logs:/var/log/you \\
           -p 4000:4000 \\
           ghcr.io/mandax/you:latest\
         """

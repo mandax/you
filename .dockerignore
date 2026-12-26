@@ -1,50 +1,26 @@
-# Git
-.git
-.gitignore
+# An allow list: a new file, for example a secret or a local database, stays
+# out of the build until this file names it.
+*
 
-# Build artifacts
-_build/
-deps/
+!mix.exs
+!mix.lock
+!assets
+!config/config.exs
+!config/prod.exs
+!config/runtime.exs
+!config/tailwind.sha256
+!lib
+!priv/gettext
+!priv/repo/migrations
+!priv/static
+!rel
 
-# Environment
-.env
-.env.*
-*.local
+# Asset bundles of a local build. The image makes its own.
+priv/static/cache_manifest.json
+priv/static/assets/css/app.css
+priv/static/assets/js/app.js
+priv/static/**/*.gz
 
-# Backups / logs
-backup.log
-priv/log/*.jsonl
-
-# Test (not needed in production build)
-test/
-
-# Dev databases
-*.db
-*.db-wal
-*.db-shm
-
-# OS artifacts
-.DS_Store
-
-# Editor
-.idea/
-.vscode/
-*.swp
-*.swo
-
-# Erlang
-*.beam
-erl_crash.dump
-
-# Mise
-.mise.toml
-.mise.tmp
-
-# Documentation (not needed at build time)
-docs/
-AGENTS.md
-CONTEXT.md
-README.md
-
-# CI configuration
-.github/
+**/.DS_Store
+**/*.swp
+**/*.swo

@@ -34,6 +34,7 @@ docker run -d \
   -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
   -e PHX_HOST=you.example.com \
   -v you-data:/data/you \
+  -v you-logs:/var/log/you \
   -p 4000:4000 \
   ghcr.io/mandax/you:latest
 ```
@@ -77,7 +78,18 @@ has to be, and the DNS and certificate this needs.
 | Mount | Purpose |
 |-------|---------|
 | `/data/you` | SQLite database, WAL files, and generated secrets (`secret_key_base`, `jwt_signing_key`, `single_app_client_secret`) |
-| `/var/log/you` | Audit log files (optional) |
+| `/var/log/you` | Audit events, one JSONL file for each category |
+
+The container runs as UID and GID `10001`. A new named volume gets that owner.
+A host folder keeps its own owner, so set it before the first start:
+
+```bash
+sudo chown -R 10001:10001 /srv/you/data /srv/you/logs
+```
+
+When You cannot write to `/var/log/you`, it starts, logs an error, and writes
+the audit files to the `audit` folder next to the database. Correct the owner,
+then restart the container.
 
 ## First-time Setup
 
@@ -192,18 +204,17 @@ docker exec <container> bin/you pid
 
 ## Building for Production
 
-### With your own config
-
-Create a `config/prod.secret.exs` (not committed) and rebuild:
-
 ```bash
-# Or set config via environment variables (per runtime.exs)
 docker build -t you:latest .
 ```
 
+Set the configuration with environment variables when you start the container,
+not in the build. `.dockerignore` is an allow list: a new top-level file or
+folder goes into the build only when that file names it.
+
 ### Arm64 / Apple Silicon
 
-The Dockerfile uses `hexpm/elixir:1.19.5-erlang-28.5.0.1-alpine-3.21.7` which supports
+The Dockerfile uses `hexpm/elixir:1.19.5-erlang-28.5.0.5-alpine-3.24.1` which supports
 both `linux/amd64` and `linux/arm64`. Build natively:
 
 ```bash
@@ -215,4 +226,5 @@ docker build --platform linux/arm64 -t you:latest .
 - The final image contains **no source code**, only the compiled BEAM release
 - The release is **self-contained**: it includes ERTS, so no Erlang/Elixir runtime is needed
 - SQLite database is stored on a **persistent volume**, so data survives container restarts
-- Audit logs should be written to a **volume mount** for persistence
+- Audit events are written to `/var/log/you`; mount a **volume** there to keep them
+- Root owns the release in `/app`, so the app cannot change its own code

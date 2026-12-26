@@ -53,6 +53,12 @@ if config_env() == :prod do
       For example: /data/you/prod.db
       """
 
+  # The app cannot write to its own release, so the audit files go outside it.
+  # The fallback is the one folder that You must be able to write.
+  config :you, :audit,
+    log_dir: "/var/log/you",
+    fallback_log_dir: Path.join(Path.dirname(database_path), "audit")
+
   # SQLite serialises writers. `:immediate` takes the write lock at BEGIN,
   # where the busy handler applies — a deferred transaction that upgrades from
   # read to write gets SQLITE_BUSY with no wait at all. config/test.exs carries

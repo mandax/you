@@ -211,6 +211,7 @@ docker run -d --name you \
   -e SECRET_KEY_BASE="$(openssl rand -base64 48)" \
   -e PHX_HOST=you.example.com \
   -v you-data:/data/you \
+  -v you-logs:/var/log/you \
   -p 4000:4000 \
   ghcr.io/mandax/you:latest
 ```
@@ -226,6 +227,39 @@ bin/you eval 'You.Release.migrate()'
 Run migrations after every upgrade, before (or as part of) starting the new
 version. `bootstrap_admin/2` also runs migrations.
 
+### Upgrade from version 0.6.2 or older
+
+1. Those versions write the audit files in the container, at `/app/priv/log`.
+   A new container does not have them. To keep them, copy them out before the
+   upgrade:
+
+   ```bash
+   docker compose cp you:/app/priv/log ./you-audit-before-upgrade
+   ```
+
+2. If you mount a host folder on `/var/log/you`, give it to the user of the
+   image: `sudo chown -R 10001:10001 <folder>`. A named volume needs no change.
+3. If you start the container with another `--user`, that user must be able to
+   write to `/data/you` and `/var/log/you`.
+4. `DATABASE_PATH` must be an absolute path in a volume, for example
+   `/data/you/prod.db`. The app cannot write to `/app`, so a relative path stops
+   the boot.
+5. If your own scripts run `bash` or `openssl` in the container, use `sh`, or
+   run `openssl` on the host. The image does not have them.
+6. Give `/var/log/you` a volume. With Docker Compose, get the new
+   `docker-compose.yml`, which adds `you-logs`. With `docker run`, add
+   `-v you-logs:/var/log/you`.
+
+To go back to version 0.6.2:
+
+1. Set `YOU_VERSION=0.6.2` and deploy. The new `docker-compose.yml` also starts
+   that image. With `docker run`, use the tag `0.6.2`.
+2. Version 0.6.2 writes the audit files in the container again, at
+   `/app/priv/log`. Copy them out before the next deploy, as in step 1 of the
+   upgrade.
+3. When you upgrade again, set `YOU_VERSION` back to `latest`, or to the new
+   version. Until then, You gets no update.
+
 ### Return to version 0.6.0
 
 Version 0.6.0 runs on a database with the migration `20261216161829`, so do not
@@ -237,7 +271,14 @@ stops after the next upgrade, and its user signs in again.
 The release logs to stdout; collect it with your container runtime or process
 manager. Audit events are additionally written as JSONL under `/var/log/you`;
 mount that directory to persist them, and include it in backups (see
-[backup.md](backup.md)).
+[backup.md](backup.md)). The user that runs You must be able to write there
+(UID `10001` in the Docker image). If it cannot, You logs an error at boot and
+writes the files to the `audit` folder next to the database.
+
+`bin/backup.sh` copies only `AUDIT_LOG_DIR` (default `/var/log/you`). While You
+uses the `audit` folder, the backup does not have the new audit events. Correct
+the owner of `/var/log/you` and restart, then copy the files of the `audit`
+folder yourself.
 
 ### Inspect a running node
 
