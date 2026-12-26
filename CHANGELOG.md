@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.7.2](https://github.com/mandax/you/compare/v0.7.1...v0.7.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update the packages with open security advisories ([#205](https://github.com/mandax/you/issues/205)) ([54cdb9c](https://github.com/mandax/you/commit/54cdb9c3447f682df90d825aaceca4c7a748c71f))
+
 ## [0.7.1](https://github.com/mandax/you/compare/v0.7.0...v0.7.1) (2026-12-26)
 
 
