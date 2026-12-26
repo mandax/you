@@ -398,8 +398,11 @@ defmodule YouWeb.WebAuthnController do
 
   defp load_user(%Passkey{user_id: user_id}) do
     case You.Repo.get(Accounts.User, user_id) do
-      %Accounts.User{} = user -> {:ok, user}
-      nil -> {:error, :user_not_found}
+      nil ->
+        {:error, :user_not_found}
+
+      user ->
+        if Accounts.User.anonymized?(user), do: {:error, :user_anonymized}, else: {:ok, user}
     end
   end
 end

@@ -145,6 +145,13 @@ defmodule You.Accounts.User do
   end
 
   @doc """
+  Whether `You.Accounts.anonymize_user/1` erased this account. The row stays,
+  but nobody can use the account.
+  """
+  def anonymized?(%__MODULE__{email: "redacted-" <> _}), do: true
+  def anonymized?(%__MODULE__{}), do: false
+
+  @doc """
   Confirms the account by setting `confirmed_at`.
   """
   def confirm_changeset(user) do

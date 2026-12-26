@@ -506,6 +506,18 @@ defmodule YouWeb.WebAuthnControllerTest do
              }
     end
 
+    test "a log in to an anonymized account", %{user: user, anonymous: anonymous} do
+      # Before this version, anonymize_user/1 kept the passkeys.
+      {:ok, user} = You.Accounts.anonymize_user(user)
+      {credential_id, private_key} = add_passkey(user)
+
+      conn = log_in_with_passkey(anonymous, credential_id, private_key)
+      assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+      refute get_session(conn, :user_token)
+
+      assert_receive {[:login, :attempt], %{result: :failure, reason: :user_anonymized}}
+    end
+
     test "a log in without a challenge", %{anonymous: anonymous} do
       conn = post(anonymous, ~p"/users/log-in/passkey/finish", "{}")
       assert %{"error" => "No challenge in session" <> _} = json_response(conn, 400)
