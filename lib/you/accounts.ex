@@ -972,7 +972,7 @@ defmodule You.Accounts do
   Anonymizes a user's personal data for LGPD right to deletion.
 
   The user row stays (referential integrity) but is functionally dead.
-  All sessions, tokens, and recovery codes are deleted.
+  All sessions, tokens, recovery codes, and passkeys are deleted.
   """
   def anonymize_user(%User{} = user) do
     uuid = Ecto.UUID.generate()
@@ -993,6 +993,7 @@ defmodule You.Accounts do
         Repo.delete_all(from(t in UserToken, where: t.user_id == ^user.id))
         Repo.delete_all(from(r in RecoveryCode, where: r.user_id == ^user.id))
         Repo.delete_all(from(c in Consent, where: c.user_id == ^user.id))
+        Repo.delete_all(from(p in Passkey, where: p.user_id == ^user.id))
 
         {:ok, updated}
       end)
