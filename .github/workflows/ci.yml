@@ -23,21 +23,29 @@ jobs:
       # file (config/test.exs).
       MIX_TEST_PARTITION: ${{ matrix.partition }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: erlef/setup-beam@v1
+      # The tests run on the Elixir and the OTP of the image, so the Dockerfile
+      # is the one place that sets them.
+      - id: versions
+        run: |
+          sed -nE 's/^FROM hexpm\/elixir:([0-9.]+)-erlang-([0-9.]+)-.*/elixir=\1\notp=\2/p' Dockerfile >> "$GITHUB_OUTPUT"
+          grep -q '^otp=' "$GITHUB_OUTPUT"
+
+      - uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
         with:
-          elixir-version: "1.19.7"
-          otp-version: "28.5.0.11"
+          elixir-version: ${{ steps.versions.outputs.elixir }}
+          otp-version: ${{ steps.versions.outputs.otp }}
+          version-type: strict
 
       - id: mix-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-${{ hashFiles('mix.lock') }}
-          restore-keys: ${{ runner.os }}-mix-
+          key: ${{ runner.os }}-mix-${{ steps.versions.outputs.elixir }}-${{ steps.versions.outputs.otp }}-${{ hashFiles('mix.lock') }}
+          restore-keys: ${{ runner.os }}-mix-${{ steps.versions.outputs.elixir }}-${{ steps.versions.outputs.otp }}-
 
       - run: mix deps.get
 
@@ -46,12 +54,12 @@ jobs:
       # Only one partition saves the cache, so that the four jobs do not
       # race for the same key.
       - if: matrix.partition == 1 && steps.mix-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             deps
             _build
-          key: ${{ runner.os }}-mix-${{ hashFiles('mix.lock') }}
+          key: ${{ runner.os }}-mix-${{ steps.versions.outputs.elixir }}-${{ steps.versions.outputs.otp }}-${{ hashFiles('mix.lock') }}
 
       - if: matrix.partition == 1
         run: mix format --check-formatted
