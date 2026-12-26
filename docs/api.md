@@ -40,6 +40,7 @@ Validation failures add a `details` map of field errors:
 | `401`  | Missing or wrong bearer token (`invalid_token`) |
 | `403`  | API disabled, no token configured (`management_api_disabled`) |
 | `404`  | Unknown id (`not_found`) |
+| `413`  | JSON body larger than 1 MB |
 | `422`  | Invalid payload (`validation_failed` + `details`) |
 | `429`  | Rate limited (`rate_limited`) |
 
