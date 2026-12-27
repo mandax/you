@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.7.4](https://github.com/mandax/you/compare/v0.7.3...v0.7.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* make each passkey challenge valid one time and ask for a recent log in ([#209](https://github.com/mandax/you/issues/209)) ([5284c0b](https://github.com/mandax/you/commit/5284c0b00383c5e9cc4c315f32154ee412e48f22))
+
 ## [0.7.3](https://github.com/mandax/you/compare/v0.7.2...v0.7.3) (2026-12-26)
 
 
