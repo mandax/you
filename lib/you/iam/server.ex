@@ -415,7 +415,8 @@ defmodule You.IAM.Server do
   # and it is what the app was handed when the guest was created.
   defp guest_from_token(jwt) do
     with {:ok, %{"sub" => sub}} <- JWT.verify(jwt),
-         %{} = user <- Repo.get(You.Accounts.User, sub) do
+         %{} = user <- Repo.get(You.Accounts.User, sub),
+         false <- Accounts.User.anonymized?(user) do
       if You.Guests.guest?(user), do: {:ok, user}, else: {:error, :not_a_guest}
     else
       _ -> {:error, :invalid_token}

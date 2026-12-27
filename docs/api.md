@@ -115,8 +115,8 @@ curl -X DELETE -H "Authorization: Bearer $API_TOKEN" \
 ```
 
 Users are never hard-deleted (LGPD). The email is replaced with a random
-`redacted-…@anonymized.you` address and all credentials, tokens, and consents
-are wiped. `200` with the anonymized user under `data`.
+`redacted-…@anonymized.you` address and all credentials, identity provider
+links, tokens, and consents are wiped. `200` with the anonymized user under `data`.
 
 ## Apps
 

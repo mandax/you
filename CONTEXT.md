@@ -137,7 +137,7 @@ A record that a user authorized an app with specific grant scopes. Stored in the
 _Avoid_: Authorization grant, permission record, approval
 
 **Anonymization**:
-The LGPD-compliant deletion method: personal fields (email, password hash, TOTP secret) are nulled or replaced with redacted values. The user row stays for referential integrity with app caches. No login possible after anonymization.
+The LGPD-compliant deletion method: personal fields (email, password hash, TOTP secret) are nulled or replaced with redacted values. Passkeys, tokens and identity provider links are deleted. The user row stays for referential integrity with app caches. No login possible after anonymization: a later login with the same identity provider makes a new account.
 _Avoid_: Hard delete, cascade delete, account removal
 
 **IAM Token Cache** (`iam_tokens` table in each app, optional):

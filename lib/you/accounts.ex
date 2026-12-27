@@ -972,7 +972,8 @@ defmodule You.Accounts do
   Anonymizes a user's personal data for LGPD right to deletion.
 
   The user row stays (referential integrity) but is functionally dead.
-  All sessions, tokens, recovery codes, and passkeys are deleted.
+  All sessions, tokens, recovery codes, passkeys, links to identity providers
+  and approved device requests are deleted.
   """
   def anonymize_user(%User{} = user) do
     uuid = Ecto.UUID.generate()
@@ -994,6 +995,8 @@ defmodule You.Accounts do
         Repo.delete_all(from(r in RecoveryCode, where: r.user_id == ^user.id))
         Repo.delete_all(from(c in Consent, where: c.user_id == ^user.id))
         Repo.delete_all(from(p in Passkey, where: p.user_id == ^user.id))
+        Repo.delete_all(from(f in FederatedIdentity, where: f.user_id == ^user.id))
+        You.DeviceAuthorizations.delete_approved(user)
 
         {:ok, updated}
       end)
@@ -1272,7 +1275,8 @@ defmodule You.Accounts do
   Finds or creates a user by federated identity.
 
   - If a `FederatedIdentity` already exists for the given provider + subject,
-    returns the linked user (idempotent re-login).
+    returns the linked user (idempotent re-login). A link to an
+    anonymized user returns `{:error, :user_anonymized}`.
   - If a user with the given email already exists, links the federated identity
     to that user **only when the IdP asserts the email is verified**. Linking to
     a pre-existing (typically password) account by email alone is an
@@ -1283,7 +1287,8 @@ defmodule You.Accounts do
 
   Pass `email_verified` from the IdP's `email_verified` claim.
 
-  Returns `{:ok, user}`, `{:error, :email_not_verified}`, or `{:error, reason}`.
+  Returns `{:ok, user}`, `{:error, :email_not_verified}`,
+  `{:error, :user_anonymized}`, or `{:error, reason}`.
   """
   def find_or_create_user_by_federated_identity(provider, subject, email, email_verified \\ false)
       when is_binary(provider) and is_binary(subject) and is_binary(email) do
@@ -1292,7 +1297,7 @@ defmodule You.Accounts do
       create_user_with_federated_identity(provider, subject, email, email_verified)
     else
       %FederatedIdentity{} = fed ->
-        {:ok, get_user!(fed.user_id)}
+        linked_user(fed)
 
       %User{} = existing when email_verified ->
         link_federated_identity(existing, provider, subject, email)
@@ -1300,6 +1305,11 @@ defmodule You.Accounts do
       %User{} ->
         {:error, :email_not_verified}
     end
+  end
+
+  defp linked_user(%FederatedIdentity{user_id: user_id}) do
+    user = get_user!(user_id)
+    if User.anonymized?(user), do: {:error, :user_anonymized}, else: {:ok, user}
   end
 
   defp link_federated_identity(%User{} = user, provider, subject, email) do
