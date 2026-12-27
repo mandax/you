@@ -283,15 +283,37 @@ defmodule YouWeb.UserAuth do
   end
 
   @doc """
-  Used as an on_mount hook for LiveViews to fetch the current scope from the session.
+  The on_mount hooks of the LiveViews.
+
+  `:default` assigns the current scope from the session.
+
+  `:require_admin` also asks for an admin, at each mount. With no user it goes to
+  the log in page. A user who is not an admin gets a 404, as `require_admin/2`
+  gives.
   """
   def on_mount(:default, _params, session, socket) do
-    with token when is_binary(token) <- session["user_token"],
-         {user, _inserted_at} <- Accounts.get_user_by_session_token(token) do
-      {:cont, Phoenix.Component.assign(socket, :current_scope, Scope.for_user(user))}
-    else
-      _ ->
-        {:cont, Phoenix.Component.assign(socket, :current_scope, Scope.for_user(nil))}
+    {:cont, mount_current_scope(socket, session)}
+  end
+
+  def on_mount(:require_admin, _params, session, socket) do
+    socket = mount_current_scope(socket, session)
+
+    case socket.assigns.current_scope do
+      %Scope{user: %{is_admin: true}} -> {:cont, socket}
+      %Scope{} -> raise YouWeb.NotFoundError
+      nil -> {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/users/log-in")}
     end
+  end
+
+  defp mount_current_scope(socket, session) do
+    user =
+      with token when is_binary(token) <- session["user_token"],
+           {user, _inserted_at} <- Accounts.get_user_by_session_token(token) do
+        user
+      else
+        _ -> nil
+      end
+
+    Phoenix.Component.assign(socket, :current_scope, Scope.for_user(user))
   end
 end
