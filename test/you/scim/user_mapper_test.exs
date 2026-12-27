@@ -58,6 +58,13 @@ defmodule You.SCIM.UserMapperTest do
                %{"op" => "replace", "path" => "active", "value" => false},
                %{"op" => "add", "value" => %{"userName" => "a@example.com", "active" => true}}
              ], %{active: true, email: "a@example.com"}},
+            {[%{"op" => "replace", "path" => nil, "value" => %{"active" => false}}],
+             %{active: false}},
+            {[%{"Op" => "replace", "Path" => "active", "Value" => false}], %{active: false}},
+            {[%{"op" => "replace", "value" => %{@core => %{"active" => false}}}],
+             %{active: false}},
+            {[%{"op" => "replace", "value" => %{"active" => nil, "userName" => "a@example.com"}}],
+             %{email: "a@example.com"}},
             # Attributes that You does not store.
             {[%{"op" => "replace", "path" => "name.familyName", "value" => "X"}], %{}},
             {[%{"op" => "add", "path" => ~s(emails[type eq "work"].value), "value" => "x"}], %{}},
@@ -69,12 +76,22 @@ defmodule You.SCIM.UserMapperTest do
       end
     end
 
+    test "is not case-sensitive" do
+      operations = [%{"op" => "replace", "path" => "active", "value" => false}]
+
+      for name <- ["operations", "OPERATIONS"] do
+        assert UserMapper.from_scim_patch(%{name => operations}) == {:ok, %{active: false}}
+      end
+    end
+
     test "refuses a request with a bad operation" do
       for {operations, scim_type} <- [
             {[%{"op" => "replace", "path" => "active", "value" => "no"}], "invalidValue"},
             {[%{"op" => "replace", "path" => "active", "value" => nil}], "invalidValue"},
             {[%{"op" => "replace", "path" => "active"}], "invalidValue"},
-            {[%{"op" => "replace", "value" => %{"active" => nil}}], "invalidValue"},
+            {[%{"op" => "replace", "value" => %{@core => false}}], "invalidValue"},
+            {[%{"op" => "replace", "value" => %{@core => %{"active" => "no"}}}], "invalidValue"},
+            {[%{"op" => "remove", "path" => nil}], "noTarget"},
             {[%{"op" => "replace", "path" => "userName", "value" => 1}], "invalidValue"},
             {[%{"op" => "replace", "value" => false}], "invalidValue"},
             {[%{"op" => "replace"}], "invalidValue"},

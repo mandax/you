@@ -7,7 +7,7 @@ defmodule You.SCIM.UserMapper do
   alias You.Accounts.User
 
   @scim_schema "urn:ietf:params:scim:schemas:core:2.0:User"
-  @schema_prefix String.downcase(@scim_schema) <> ":"
+  @schema_name String.downcase(@scim_schema)
 
   @doc """
   Converts a `%User{}` into a SCIM User resource map ready for JSON encoding.
@@ -40,16 +40,14 @@ defmodule You.SCIM.UserMapper do
   ignored.
 
   The names are not case-sensitive (RFC 7643 section 2.1), and can have the URN
-  of the User schema as a prefix. `active` can also be the string "true" or
+  of the User schema as a prefix, or be below that URN in a map. `active` can also be the string "true" or
   "false" in any case, which some directories send. An attribute that is null
   has no value, as an attribute that is absent.
 
   Returns `{:ok, attrs}` or `{:error, {scim_type, detail}}`, where `scim_type`
   is an error keyword of RFC 7644 section 3.12.
   """
-  def from_scim(params) when is_map(params) do
-    params |> Map.reject(fn {_name, value} -> is_nil(value) end) |> put_attributes(%{})
-  end
+  def from_scim(params) when is_map(params), do: put_attributes(params, %{})
 
   @doc """
   Converts the body of a PATCH request, with the result of `from_scim/1`.
@@ -58,19 +56,29 @@ defmodule You.SCIM.UserMapper do
   bad operation refuses all of them. A body without `Operations` holds the
   attributes at its top level.
   """
-  def from_scim_patch(%{"Operations" => [_ | _] = operations}) do
+  def from_scim_patch(params) when is_map(params) do
+    case lowercase_names(params) do
+      %{"operations" => operations} -> apply_operations(operations)
+      _ -> from_scim(params)
+    end
+  end
+
+  defp apply_operations([_ | _] = operations) do
     Enum.reduce_while(operations, {:ok, %{}}, fn operation, {:ok, attrs} ->
-      case apply_operation(operation, attrs) do
+      case operation |> lowercase_names() |> apply_operation(attrs) do
         {:ok, attrs} -> {:cont, {:ok, attrs}}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
   end
 
-  def from_scim_patch(%{"Operations" => _operations}),
+  defp apply_operations(_operations),
     do: {:error, {"invalidSyntax", "Operations must be a list of one or more operations"}}
 
-  def from_scim_patch(params) when is_map(params), do: from_scim(params)
+  defp lowercase_names(%{} = map),
+    do: Map.new(map, fn {name, value} -> {String.downcase(name), value} end)
+
+  defp lowercase_names(other), do: other
 
   defp apply_operation(%{"op" => op} = operation, attrs) when is_binary(op) do
     case String.downcase(op) do
@@ -84,7 +92,7 @@ defmodule You.SCIM.UserMapper do
 
   defp bad_operation, do: {:error, {"invalidSyntax", "op must be add, replace or remove"}}
 
-  defp set(%{"path" => path} = operation, attrs) do
+  defp set(%{"path" => path} = operation, attrs) when not is_nil(path) do
     with {:ok, name} <- attribute(path), do: put_attribute(name, operation["value"], attrs)
   end
 
@@ -94,7 +102,7 @@ defmodule You.SCIM.UserMapper do
     do: {:error, {"invalidValue", "An operation with no path needs a map of attributes as value"}}
 
   # You cannot store a user with no userName or no active state.
-  defp remove(%{"path" => path}, attrs) do
+  defp remove(%{"path" => path}, attrs) when not is_nil(path) do
     case attribute(path) do
       {:ok, :ignored} -> {:ok, attrs}
       {:ok, _name} -> {:error, {"mutability", "userName and active cannot be removed"}}
@@ -105,7 +113,9 @@ defmodule You.SCIM.UserMapper do
   defp remove(_operation, _attrs), do: {:error, {"noTarget", "remove needs a path"}}
 
   defp put_attributes(values, attrs) do
-    Enum.reduce_while(values, {:ok, attrs}, fn {name, value}, {:ok, attrs} ->
+    values
+    |> Enum.reject(fn {_name, value} -> is_nil(value) end)
+    |> Enum.reduce_while({:ok, attrs}, fn {name, value}, {:ok, attrs} ->
       case put_attribute(known(name), value, attrs) do
         {:ok, attrs} -> {:cont, {:ok, attrs}}
         error -> {:halt, error}
@@ -114,6 +124,11 @@ defmodule You.SCIM.UserMapper do
   end
 
   defp put_attribute(:ignored, _value, attrs), do: {:ok, attrs}
+
+  defp put_attribute(:schema, %{} = values, attrs), do: put_attributes(values, attrs)
+
+  defp put_attribute(:schema, _value, _attrs),
+    do: {:error, {"invalidValue", "The User schema needs a map of attributes"}}
 
   defp put_attribute(:email, value, attrs) when is_binary(value),
     do: {:ok, Map.put(attrs, :email, value)}
@@ -157,12 +172,13 @@ defmodule You.SCIM.UserMapper do
     case without_schema(name) do
       "username" -> :email
       "active" -> :active
+      @schema_name -> :schema
       _ -> :ignored
     end
   end
 
   defp without_schema(name),
-    do: name |> String.downcase() |> String.replace_prefix(@schema_prefix, "")
+    do: name |> String.downcase() |> String.replace_prefix(@schema_name <> ":", "")
 
   # W3C datetime format: yyyy-MM-dd'T'HH:mm:ss.SSS'Z' (always UTC).
   defp to_w3c_datetime(dt) do

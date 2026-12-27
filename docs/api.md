@@ -416,6 +416,8 @@ the top level of the body. `PATCH` also accepts `Operations` (RFC 7644 section
   accepts it until it expires.
 - The state has its own field, `users.deactivated_at`. After the upgrade that
   adds it, send `active: false` again for each deactivated user, to fill it.
+- After a rollback, or a time with two versions on one database, send each
+  `active` change of that time again, `false` and also `true`.
 
 ## Which API should I use?
 
