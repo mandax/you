@@ -160,7 +160,7 @@ defmodule YouWeb.FederatedAuthController do
 
         conn
         |> clear_login_flow_nonce_cookie()
-        |> put_flash(:error, "Authentication failed: #{reason}")
+        |> put_flash(:error, failure_message(reason))
         |> redirect(to: ~p"/users/log-in")
 
       :error ->
@@ -172,6 +172,9 @@ defmodule YouWeb.FederatedAuthController do
   end
 
   # -- Helpers
+
+  defp failure_message(:user_anonymized), do: "This account was deleted."
+  defp failure_message(reason), do: "Authentication failed: #{reason}"
 
   # IdPs report the email_verified claim as a boolean or a string.
   defp email_verified?(userinfo) do

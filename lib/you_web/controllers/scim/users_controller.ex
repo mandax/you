@@ -167,9 +167,12 @@ defmodule YouWeb.SCIM.UsersController do
 
   # -- Private helpers --
 
+  # An anonymized account is deleted for SCIM (RFC 7644 section 3.6), so an
+  # update does not find it.
   defp do_update(conn, %{"id" => id} = params, mapper) do
     with {:ok, id} <- parse_id(id),
-         %User{} = user <- Repo.get(User, id) do
+         %User{} = user <- Repo.get(User, id),
+         false <- User.anonymized?(user) do
       attrs = mapper.(params)
 
       renamed =
@@ -188,8 +191,7 @@ defmodule YouWeb.SCIM.UsersController do
           json(conn, UserMapper.to_scim(user))
       end
     else
-      :error -> scim_error(conn, 404, "User #{id} not found")
-      nil -> scim_error(conn, 404, "User #{id} not found")
+      _ -> scim_error(conn, 404, "User #{id} not found")
     end
   end
 

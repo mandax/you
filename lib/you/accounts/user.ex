@@ -52,6 +52,9 @@ defmodule You.Accounts.User do
       |> validate_required([:email])
       |> validate_format(:email, email_format(), message: "must have the @ sign and no spaces")
       |> validate_length(:email, max: 160)
+      |> validate_change(:email, fn :email, email ->
+        if anonymized_email?(email), do: [email: "is reserved"], else: []
+      end)
 
     if Keyword.get(opts, :validate_unique, true) do
       changeset
@@ -144,12 +147,21 @@ defmodule You.Accounts.User do
     end
   end
 
+  @anonymized_email ~r/\Aredacted-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}@anonymized\.you\z/
+
+  @doc """
+  A new email for an account that `You.Accounts.anonymize_user/1` erases. No
+  person can choose an email of this form (`email_changeset/3`).
+  """
+  def anonymized_email, do: "redacted-#{Ecto.UUID.generate()}@anonymized.you"
+
   @doc """
   Whether `You.Accounts.anonymize_user/1` erased this account. The row stays,
   but nobody can use the account.
   """
-  def anonymized?(%__MODULE__{email: "redacted-" <> _}), do: true
-  def anonymized?(%__MODULE__{}), do: false
+  def anonymized?(%__MODULE__{email: email}), do: anonymized_email?(email)
+
+  defp anonymized_email?(email), do: is_binary(email) and email =~ @anonymized_email
 
   @doc """
   Confirms the account by setting `confirmed_at`.

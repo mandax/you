@@ -50,7 +50,7 @@ defmodule YouWeb.OAuthFlow do
 
       nil ->
         # Before create_user_session renews the session.
-        path = UserAuth.return_path(conn)
+        {path, conn} = UserAuth.take_return_path(conn)
         {UserAuth.create_user_session(conn, user, params), [to: path]}
 
       {:code, _callback_url} = code_flow ->

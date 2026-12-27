@@ -42,6 +42,17 @@ defmodule YouWeb.UserAuthTest do
       assert get_session(conn, :to_be_removed)
     end
 
+    test "uses the stored page one time when re-authenticating", %{conn: conn, user: user} do
+      conn =
+        conn
+        |> assign(:current_scope, Scope.for_user(user))
+        |> put_session(:user_return_to, "/hello")
+        |> UserAuth.log_in_user(user)
+
+      assert redirected_to(conn) == "/hello"
+      refute get_session(conn, :user_return_to)
+    end
+
     test "clears session when user does not match when re-authenticating", %{
       conn: conn,
       user: user
@@ -209,6 +220,7 @@ defmodule YouWeb.UserAuthTest do
 
       conn =
         conn
+        |> Phoenix.Controller.put_format("html")
         |> fetch_flash()
         |> assign(:current_scope, Scope.for_user(user))
         |> UserAuth.require_sudo_mode([])

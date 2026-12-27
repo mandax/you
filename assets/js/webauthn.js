@@ -73,11 +73,13 @@ function credentialToJson(cred) {
   return json
 }
 
-// Go to `url`. The promise never settles, so the page shows nothing more while
-// the browser leaves it.
+// The promise never settles, so the page shows nothing more while the browser
+// leaves it.
+const leaving = () => new Promise(() => {})
+
 function goTo(url) {
   window.location.href = url
-  return new Promise(() => {})
+  return leaving()
 }
 
 // Build the error that the page shows for a refused request.
@@ -88,7 +90,13 @@ async function responseError(res, fallback) {
     const seconds = res.headers.get("Retry-After")
     return new Error(`Too many attempts. Try again in ${seconds} seconds.`)
   }
-  const {error} = await res.json().catch(() => ({}))
+  const {error, reauthenticate} = await res.json().catch(() => ({}))
+  // The log in is not recent. The page itself redirects to the log in page, and
+  // the user returns to it.
+  if (reauthenticate) {
+    window.location.reload()
+    return leaving()
+  }
   // Without an error of its own, a 403 is an old CSRF token.
   if (res.status === 403 && !error) {
     return new Error("Your session ended. Reload the page and try again.")
@@ -139,12 +147,11 @@ export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
 
 // ── Authentication ──────────────────────────────────
 
-export async function authenticatePasskey(startUrl, finishUrl, email) {
+export async function authenticatePasskey(startUrl, finishUrl) {
   const csrfToken =
     document.querySelector("meta[name='csrf-token']")?.getAttribute("content") || ""
 
   // 1. Fetch authentication options from the server
-  const body = email ? JSON.stringify({email}) : "{}"
   const startRes = await fetch(startUrl, {
     method: "POST",
     headers: {
@@ -152,7 +159,7 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
       "Content-Type": "application/json",
       "Accept": "application/json",
     },
-    body,
+    body: "{}",
   })
   if (!startRes.ok) {
     throw await responseError(startRes, "Failed to start authentication")

@@ -972,17 +972,16 @@ defmodule You.Accounts do
   Anonymizes a user's personal data for LGPD right to deletion.
 
   The user row stays (referential integrity) but is functionally dead.
-  All sessions, tokens, recovery codes, and passkeys are deleted.
+  All sessions, tokens, recovery codes, passkeys, links to identity providers
+  and approved device requests are deleted.
   """
   def anonymize_user(%User{} = user) do
-    uuid = Ecto.UUID.generate()
-
     result =
       Repo.transact(fn ->
         updated =
           user
           |> Ecto.Changeset.change(%{
-            email: "redacted-#{uuid}@anonymized.you",
+            email: User.anonymized_email(),
             hashed_password: nil,
             totp_secret: nil,
             totp_enabled: false,
@@ -994,6 +993,8 @@ defmodule You.Accounts do
         Repo.delete_all(from(r in RecoveryCode, where: r.user_id == ^user.id))
         Repo.delete_all(from(c in Consent, where: c.user_id == ^user.id))
         Repo.delete_all(from(p in Passkey, where: p.user_id == ^user.id))
+        Repo.delete_all(from(f in FederatedIdentity, where: f.user_id == ^user.id))
+        You.DeviceAuthorizations.delete_approved(user)
 
         {:ok, updated}
       end)
@@ -1272,7 +1273,8 @@ defmodule You.Accounts do
   Finds or creates a user by federated identity.
 
   - If a `FederatedIdentity` already exists for the given provider + subject,
-    returns the linked user (idempotent re-login).
+    returns the linked user (idempotent re-login). A link to an
+    anonymized user returns `{:error, :user_anonymized}`.
   - If a user with the given email already exists, links the federated identity
     to that user **only when the IdP asserts the email is verified**. Linking to
     a pre-existing (typically password) account by email alone is an
@@ -1283,7 +1285,8 @@ defmodule You.Accounts do
 
   Pass `email_verified` from the IdP's `email_verified` claim.
 
-  Returns `{:ok, user}`, `{:error, :email_not_verified}`, or `{:error, reason}`.
+  Returns `{:ok, user}`, `{:error, :email_not_verified}`,
+  `{:error, :user_anonymized}`, or `{:error, reason}`.
   """
   def find_or_create_user_by_federated_identity(provider, subject, email, email_verified \\ false)
       when is_binary(provider) and is_binary(subject) and is_binary(email) do
@@ -1292,7 +1295,7 @@ defmodule You.Accounts do
       create_user_with_federated_identity(provider, subject, email, email_verified)
     else
       %FederatedIdentity{} = fed ->
-        {:ok, get_user!(fed.user_id)}
+        linked_user(fed)
 
       %User{} = existing when email_verified ->
         link_federated_identity(existing, provider, subject, email)
@@ -1300,6 +1303,11 @@ defmodule You.Accounts do
       %User{} ->
         {:error, :email_not_verified}
     end
+  end
+
+  defp linked_user(%FederatedIdentity{user_id: user_id}) do
+    user = get_user!(user_id)
+    if User.anonymized?(user), do: {:error, :user_anonymized}, else: {:ok, user}
   end
 
   defp link_federated_identity(%User{} = user, provider, subject, email) do
@@ -1438,17 +1446,28 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Updates the sign count for a passkey after successful authentication.
+  Stores the sign count of an authentication, if it is valid.
 
-  This is used for clone detection: if the stored sign count is ever *greater*
-  than the one returned by the authenticator, the credential may have been
-  cloned and should be rejected.
+  The count must be greater than the stored count (WebAuthn section 7.2). The
+  exception is an authenticator with no counter, for example a synced passkey:
+  it always sends 0, and the stored count is also 0.
+
+  The condition is in the update, so only one of two requests with the same
+  count passes. Returns `:ok` or `{:error, :sign_count_not_greater}`.
   """
-  def update_passkey_sign_count(%Passkey{} = passkey, sign_count)
+  def update_passkey_sign_count(%Passkey{id: id}, sign_count)
       when is_integer(sign_count) and sign_count >= 0 do
-    passkey
-    |> Ecto.Changeset.change(sign_count: sign_count)
-    |> Repo.update()
+    accepted =
+      from p in Passkey,
+        where: p.id == ^id,
+        where: p.sign_count < ^sign_count or (p.sign_count == 0 and ^sign_count == 0)
+
+    case Repo.update_all(accepted,
+           set: [sign_count: sign_count, updated_at: DateTime.utc_now(:second)]
+         ) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :sign_count_not_greater}
+    end
   end
 
   @doc """

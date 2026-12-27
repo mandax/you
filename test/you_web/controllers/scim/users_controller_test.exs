@@ -225,6 +225,20 @@ defmodule YouWeb.SCIM.UsersControllerTest do
       assert String.starts_with?(user_db.email, "redacted-")
     end
 
+    test "a later update does not give the account an email again", %{conn: conn, user: user} do
+      {:ok, anonymized} = Accounts.anonymize_user(user)
+      path = "/scim/v2/Users/#{user.id}"
+
+      body = %{
+        "schemas" => [@scim_user_schema],
+        "userName" => "back@example.com",
+        "active" => true
+      }
+
+      assert conn |> with_bearer() |> put(path, body) |> json_response(404)
+      assert Repo.get!(User, user.id).email == anonymized.email
+    end
+
     test "returns 404 for unknown id", %{conn: conn} do
       conn =
         with_bearer(conn)

@@ -147,6 +147,78 @@ defmodule You.AccountsTest do
 
       refute Accounts.get_passkey_by_credential_id(passkey.credential_id)
     end
+
+    test "deletes the links to identity providers, so that the next log in makes a new account" do
+      email = AccountsFixtures.unique_user_email()
+      log_in = fn -> Accounts.find_or_create_user_by_federated_identity("g", "1", email, true) end
+      {:ok, user} = log_in.()
+
+      {:ok, _anonymized} = Accounts.anonymize_user(user)
+
+      assert Accounts.list_federated_identities_for_user(user) == []
+      assert {:ok, new_user} = log_in.()
+      assert new_user.id != user.id
+    end
+
+    test "only its own email form is anonymized, and no person can choose that form" do
+      {:ok, anonymized} = Accounts.anonymize_user(AccountsFixtures.user_fixture())
+      assert Accounts.User.anonymized?(anonymized)
+
+      uuid = Ecto.UUID.generate()
+
+      for email <- [
+            "redacted-#{uuid}@example.com",
+            "redacted-team@anonymized.you",
+            "x-redacted-#{uuid}@anonymized.you"
+          ] do
+        assert {:ok, user} = Accounts.register_user(%{email: email})
+        refute Accounts.User.anonymized?(user)
+      end
+
+      assert {:error, changeset} =
+               Accounts.register_user(%{email: "redacted-#{uuid}@anonymized.you"})
+
+      assert %{email: ["is reserved"]} = errors_on(changeset)
+    end
+
+    test "refuses a log in through a link to an anonymized user" do
+      user = AccountsFixtures.user_fixture()
+      {:ok, user} = Accounts.anonymize_user(user)
+
+      You.Repo.insert!(%You.Accounts.FederatedIdentity{
+        user_id: user.id,
+        provider: "g",
+        subject: "1",
+        email: "old@example.com"
+      })
+
+      assert {:error, :user_anonymized} =
+               Accounts.find_or_create_user_by_federated_identity(
+                 "g",
+                 "1",
+                 "old@example.com",
+                 true
+               )
+    end
+
+    test "deletes the approved device requests, so that no device gets tokens" do
+      {:ok, _app, _secret} =
+        You.Admin.create_app(%{
+          slug: "cli",
+          name: "CLI",
+          callback_url: "http://127.0.0.1/cb",
+          application_type: "native"
+        })
+
+      user = AccountsFixtures.user_fixture()
+      {:ok, started} = You.DeviceAuthorizations.start("cli", nil)
+      {:ok, request} = You.DeviceAuthorizations.fetch_pending(started.user_code)
+      {:ok, _request} = You.DeviceAuthorizations.approve(request, user)
+
+      {:ok, _anonymized} = Accounts.anonymize_user(user)
+
+      assert {:error, :invalid_grant} = You.DeviceAuthorizations.poll(started.device_code, "cli")
+    end
   end
 
   describe "auth_code" do
