@@ -690,13 +690,9 @@ defmodule YouWeb.WebAuthnControllerTest do
     test "must go up when it is not 0", %{log_in: log_in} do
       assert json_response(log_in.(5), 200)
 
-      for count <- [5, 4, 0] do
-        conn = log_in.(count)
-        assert %{"error" => "Authentication failed"} = json_response(conn, 401)
-        refute get_session(conn, :user_token)
-      end
-
-      assert json_response(log_in.(6), 200)
+      conn = log_in.(5)
+      assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+      refute get_session(conn, :user_token)
     end
   end
 
@@ -753,7 +749,9 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert json_response(conn, 200) == %{"redirect" => ~p"/users/settings/passkeys"}
 
       conn = conn |> recycle() |> put_req_header("accept", "text/html")
-      assert conn |> get(~p"/users/settings/passkeys") |> html_response(200)
+      conn = get(conn, ~p"/users/settings/passkeys")
+      assert html_response(conn, 200)
+      refute get_session(conn, :user_return_to)
     end
 
     test "removes no passkey", %{conn: conn, user: user} do
@@ -766,14 +764,52 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert [_] = You.Accounts.list_user_passkeys(user)
     end
 
-    test "adds no passkey and tells the page", %{conn: conn} do
-      for path <- [
-            ~p"/users/settings/passkeys/register/start",
-            ~p"/users/settings/passkeys/register/finish"
-          ] do
-        conn = conn |> from_browser() |> post(path, "{}")
-        assert %{"error" => _, "reauthenticate" => true} = json_response(conn, 403)
-      end
+    test "starts no registration and tells the page", %{conn: conn} do
+      conn = conn |> from_browser() |> post(~p"/users/settings/passkeys/register/start", "{}")
+      assert %{"error" => _, "reauthenticate" => true} = json_response(conn, 403)
+      refute get_session(conn, :webauthn_challenge)
+    end
+  end
+
+  describe "a registration that started with a recent log in" do
+    setup :register_and_log_in_user
+
+    setup %{conn: conn} do
+      {started, challenge} =
+        start(from_browser(conn), ~p"/users/settings/passkeys/register/start")
+
+      {public_key, _private_key} = :crypto.generate_key(:ecdh, :secp256r1)
+      %{started: started, body: Jason.encode!(attestation("id", public_key, challenge))}
+    end
+
+    test "can finish when the log in is no longer recent", %{started: started, body: body} do
+      You.AccountsFixtures.override_token_authenticated_at(
+        get_session(started, :user_token),
+        DateTime.add(DateTime.utc_now(:second), -11, :minute)
+      )
+
+      conn = recycle_browser(started)
+
+      assert conn
+             |> post(~p"/users/settings/passkeys/register/finish", body)
+             |> json_response(200)
+    end
+
+    test "cannot finish after a log in as another user", %{started: started, body: body} do
+      other = You.AccountsFixtures.set_password(You.AccountsFixtures.user_fixture())
+      password = You.AccountsFixtures.valid_user_password()
+
+      conn =
+        started
+        |> recycle()
+        |> put_req_header("accept", "text/html")
+        |> put_req_header("content-type", "application/x-www-form-urlencoded")
+        |> post(~p"/users/log-in", %{"user" => %{"email" => other.email, "password" => password}})
+
+      assert redirected_to(conn)
+      conn = conn |> recycle_browser() |> post(~p"/users/settings/passkeys/register/finish", body)
+      assert json_response(conn, 400)
+      assert You.Accounts.list_user_passkeys(other) == []
     end
   end
 

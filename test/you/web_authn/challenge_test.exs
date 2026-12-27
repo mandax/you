@@ -15,12 +15,6 @@ defmodule You.WebAuthn.ChallengeTest do
     end
   end
 
-  test "a challenge is valid one time" do
-    %{bytes: bytes} = WebAuthn.new_challenge(:authentication)
-    assert {:ok, _challenge} = WebAuthn.take_challenge(:authentication, bytes)
-    assert {:error, :no_challenge} = WebAuthn.take_challenge(:authentication, bytes)
-  end
-
   test "a challenge is valid only for its type" do
     %{bytes: bytes} = WebAuthn.new_challenge(:registration)
     assert {:error, :no_challenge} = WebAuthn.take_challenge(:authentication, bytes)

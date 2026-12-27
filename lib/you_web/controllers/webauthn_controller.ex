@@ -28,7 +28,7 @@ defmodule YouWeb.WebAuthnController do
 
   plug :require_sudo_mode,
        [return_to: "/users/settings/passkeys"]
-       when action in [:index, :delete_passkey, :start_registration, :finish_registration]
+       when action in [:index, :delete_passkey, :start_registration]
 
   plug :require_passkey_login when action in [:start_authentication, :finish_authentication]
   plug :require_passkey_registration when action in [:start_registration, :finish_registration]
@@ -128,6 +128,10 @@ defmodule YouWeb.WebAuthnController do
 
   @doc """
   Verifies the attestation response from the browser and stores the new credential.
+
+  It does not ask for a recent log in. Only `start_registration/2` gives the
+  challenge, and it does ask. If the log in became too old between the two, a
+  refusal here would leave a passkey on the device that You does not know.
   """
   def finish_registration(conn, params) do
     user = conn.assigns.current_scope.user
