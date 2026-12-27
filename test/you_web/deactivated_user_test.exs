@@ -307,13 +307,36 @@ defmodule YouWeb.DeactivatedUserTest do
       end
     end
 
-    test "You.SDK does not verify an earlier access token", context do
+    test "an earlier access token stops at each place that checks it", context do
       %{user: user, app: app, secret: secret} = context
       creds = %{email: user.email, password: valid_user_password()}
       {:ok, %{jwt: jwt}} = You.SDK.password_login(app.slug, secret, creds)
+
+      userinfo = fn ->
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{jwt}")
+        |> get(~p"/oauth/userinfo")
+      end
+
+      introspect = fn ->
+        params = %{client_id: app.slug, client_secret: secret, token: jwt}
+        build_conn() |> post(~p"/oauth/introspect", params) |> json_response(200)
+      end
+
       assert {:ok, _claims} = You.SDK.verify_token(jwt)
+      assert userinfo.() |> json_response(200)
+      assert %{"active" => true} = introspect.()
 
       set_active(user, false)
+      assert {:error, :not_found} = You.SDK.verify_token(jwt)
+      assert userinfo.() |> json_response(401) == %{"error" => "invalid_token"}
+      assert introspect.() == %{"active" => false}
+    end
+
+    test "a service token has no user to check", %{app: app, secret: secret} do
+      {:ok, %{jwt: jwt}} = Server.client_credentials(app.slug, secret)
+      assert {:ok, %{"sub" => "client"}} = You.OIDC.userinfo_claims(jwt)
+      assert %{"active" => true, "type" => "service"} = You.OIDC.introspect(jwt)
       assert {:error, :not_found} = You.SDK.verify_token(jwt)
     end
   end
@@ -421,6 +444,46 @@ defmodule YouWeb.DeactivatedUserTest do
                scim(:get, "", filter) |> json_response(200)
     end
 
+    test "PATCH accepts Operations with the SCIM media type", %{conn: conn, user: user} do
+      body =
+        Jason.encode!(%{
+          "schemas" => ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+          "Operations" => [%{"op" => "Replace", "path" => "active", "value" => "False"}]
+        })
+
+      assert %{"active" => false} =
+               build_conn()
+               |> put_req_header("authorization", "Bearer test-scim-token")
+               |> put_req_header("accept", "application/scim+json")
+               |> put_req_header("content-type", "application/scim+json")
+               |> patch("/scim/v2/Users/#{user.id}", body)
+               |> json_response(200)
+
+      assert conn |> log_in(user) |> error() =~ @notice
+    end
+
+    test "a bad request is a 400 with a scimType and changes nothing", %{user: user} do
+      path = "/#{user.id}"
+
+      operations = [
+        %{"op" => "replace", "path" => "userName", "value" => "new@example.com"},
+        %{"op" => "replace", "path" => "active", "value" => "no"}
+      ]
+
+      for {method, path, body} <- [
+            {:patch, path, %{"Operations" => operations}},
+            {:patch, path, %{"userName" => "new@example.com", "active" => "no"}},
+            {:put, path, %{"userName" => "new@example.com", "active" => 1}},
+            {:post, "", %{"userName" => "new@example.com", "active" => "no"}}
+          ] do
+        assert %{"status" => "400", "scimType" => "invalidValue", "detail" => _} =
+                 scim(method, path, body) |> json_response(400)
+      end
+
+      assert Repo.get!(User, user.id).email == user.email
+      refute Repo.get_by(User, email: "new@example.com")
+    end
+
     test "does not deactivate the last admin who can log in", %{user: user} do
       Repo.update_all(User, set: [is_admin: false])
       {:ok, admin} = You.Admin.promote_admin(user)
@@ -428,14 +491,21 @@ defmodule YouWeb.DeactivatedUserTest do
       {:ok, erased} = user_fixture() |> You.Admin.promote_admin()
       {:ok, _erased} = Accounts.anonymize_user(erased)
       session = Accounts.generate_user_session_token(admin)
+      :ok = Phoenix.PubSub.subscribe(You.PubSub, Accounts.deactivation_topic(admin))
 
       set_active(other, false)
 
       assert %{"detail" => detail} =
-               scim(:patch, "/#{admin.id}", %{"active" => false}) |> json_response(409)
+               scim(:patch, "/#{admin.id}", %{
+                 "active" => false,
+                 "userName" => "new@example.com"
+               })
+               |> json_response(409)
 
       assert detail =~ "last admin"
       assert Accounts.get_user_by_session_token(session)
+      assert Repo.get!(User, admin.id).email == admin.email
+      refute_received :user_deactivated
     end
   end
 end

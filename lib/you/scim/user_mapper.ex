@@ -7,6 +7,7 @@ defmodule You.SCIM.UserMapper do
   alias You.Accounts.User
 
   @scim_schema "urn:ietf:params:scim:schemas:core:2.0:User"
+  @schema_prefix String.downcase(@scim_schema) <> ":"
 
   @doc """
   Converts a `%User{}` into a SCIM User resource map ready for JSON encoding.
@@ -34,39 +35,134 @@ defmodule You.SCIM.UserMapper do
   end
 
   @doc """
-  Converts a SCIM User resource body into an Ecto attrs map suitable for
-  `User.email_changeset/2` plus the `active` flag.
+  Converts a SCIM User resource body into the attributes that You stores:
+  `userName` → `:email` and `active` → `:active`. Each other attribute is
+  ignored.
 
-  Only the fields we support are extracted: `userName` → `:email`,
-  `active` → `:active` (boolean, applied by the controller).
+  The names are not case-sensitive (RFC 7643 section 2.1), and can have the URN
+  of the User schema as a prefix. `active` can also be the string "true" or
+  "false" in any case, which some directories send. An attribute that is null
+  has no value, as an attribute that is absent.
+
+  Returns `{:ok, attrs}` or `{:error, {scim_type, detail}}`, where `scim_type`
+  is an error keyword of RFC 7644 section 3.12.
   """
   def from_scim(params) when is_map(params) do
-    attrs = %{}
-
-    attrs =
-      case Map.get(params, "userName") do
-        nil -> attrs
-        val when is_binary(val) -> Map.put(attrs, :email, val)
-      end
-
-    attrs =
-      case Map.get(params, "active") do
-        nil -> attrs
-        val when is_boolean(val) -> Map.put(attrs, :active, val)
-      end
-
-    attrs
+    params |> Map.reject(fn {_name, value} -> is_nil(value) end) |> put_attributes(%{})
   end
 
   @doc """
-  Same as `from_scim/1` but for PATCH-style partial updates: keeps only the
-  keys present in the request body.
+  Converts the body of a PATCH request, with the result of `from_scim/1`.
+
+  With `Operations` (RFC 7644 section 3.5.2), it applies them in order, and one
+  bad operation refuses all of them. A body without `Operations` holds the
+  attributes at its top level.
   """
-  def from_scim_patch(params) when is_map(params) do
-    params
-    |> from_scim()
-    |> Map.take([:email, :active])
+  def from_scim_patch(%{"Operations" => [_ | _] = operations}) do
+    Enum.reduce_while(operations, {:ok, %{}}, fn operation, {:ok, attrs} ->
+      case apply_operation(operation, attrs) do
+        {:ok, attrs} -> {:cont, {:ok, attrs}}
+        {:error, reason} -> {:halt, {:error, reason}}
+      end
+    end)
   end
+
+  def from_scim_patch(%{"Operations" => _operations}),
+    do: {:error, {"invalidSyntax", "Operations must be a list of one or more operations"}}
+
+  def from_scim_patch(params) when is_map(params), do: from_scim(params)
+
+  defp apply_operation(%{"op" => op} = operation, attrs) when is_binary(op) do
+    case String.downcase(op) do
+      op when op in ["add", "replace"] -> set(operation, attrs)
+      "remove" -> remove(operation, attrs)
+      _ -> bad_operation()
+    end
+  end
+
+  defp apply_operation(_operation, _attrs), do: bad_operation()
+
+  defp bad_operation, do: {:error, {"invalidSyntax", "op must be add, replace or remove"}}
+
+  defp set(%{"path" => path} = operation, attrs) do
+    with {:ok, name} <- attribute(path), do: put_attribute(name, operation["value"], attrs)
+  end
+
+  defp set(%{"value" => %{} = values}, attrs), do: put_attributes(values, attrs)
+
+  defp set(_operation, _attrs),
+    do: {:error, {"invalidValue", "An operation with no path needs a map of attributes as value"}}
+
+  # You cannot store a user with no userName or no active state.
+  defp remove(%{"path" => path}, attrs) do
+    case attribute(path) do
+      {:ok, :ignored} -> {:ok, attrs}
+      {:ok, _name} -> {:error, {"mutability", "userName and active cannot be removed"}}
+      error -> error
+    end
+  end
+
+  defp remove(_operation, _attrs), do: {:error, {"noTarget", "remove needs a path"}}
+
+  defp put_attributes(values, attrs) do
+    Enum.reduce_while(values, {:ok, attrs}, fn {name, value}, {:ok, attrs} ->
+      case put_attribute(known(name), value, attrs) do
+        {:ok, attrs} -> {:cont, {:ok, attrs}}
+        error -> {:halt, error}
+      end
+    end)
+  end
+
+  defp put_attribute(:ignored, _value, attrs), do: {:ok, attrs}
+
+  defp put_attribute(:email, value, attrs) when is_binary(value),
+    do: {:ok, Map.put(attrs, :email, value)}
+
+  defp put_attribute(:email, _value, _attrs),
+    do: {:error, {"invalidValue", "userName must be a string"}}
+
+  defp put_attribute(:active, value, attrs) do
+    case boolean(value) do
+      {:ok, active} -> {:ok, Map.put(attrs, :active, active)}
+      :error -> {:error, {"invalidValue", "active must be true or false"}}
+    end
+  end
+
+  defp boolean(value) when is_boolean(value), do: {:ok, value}
+
+  defp boolean(value) when is_binary(value) do
+    case String.downcase(value) do
+      "true" -> {:ok, true}
+      "false" -> {:ok, false}
+      _ -> :error
+    end
+  end
+
+  defp boolean(_value), do: :error
+
+  # userName and active have one simple value, so a path cannot go into them
+  # with a filter or a sub-attribute.
+  defp attribute(path) when is_binary(path) and path != "" do
+    name = known(path)
+    parent = path |> without_schema() |> String.split([".", "["]) |> hd() |> known()
+
+    if name == parent,
+      do: {:ok, name},
+      else: {:error, {"invalidPath", "userName and active have no sub-attributes"}}
+  end
+
+  defp attribute(_path), do: {:error, {"invalidPath", "path must be an attribute"}}
+
+  defp known(name) do
+    case without_schema(name) do
+      "username" -> :email
+      "active" -> :active
+      _ -> :ignored
+    end
+  end
+
+  defp without_schema(name),
+    do: name |> String.downcase() |> String.replace_prefix(@schema_prefix, "")
 
   # W3C datetime format: yyyy-MM-dd'T'HH:mm:ss.SSS'Z' (always UTC).
   defp to_w3c_datetime(dt) do

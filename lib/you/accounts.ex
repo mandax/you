@@ -1070,6 +1070,29 @@ defmodule You.Accounts do
   end
 
   @doc """
+  Applies an update of an upstream directory in one transaction: `:email`, and
+  `:active` (`deactivate_user/1`, `reactivate_user/1`). Without a key, that part
+  does not change.
+
+  Returns `{:ok, user}`, `{:error, changeset}` for the email, or
+  `{:error, :last_admin}`. An error changes nothing.
+  """
+  def update_provisioned_user(%User{id: id}, attrs) do
+    result =
+      Repo.transact(fn ->
+        with {:ok, user} <- id |> get_user!() |> change_provisioned_email(attrs),
+             do: set_active(user, attrs[:active])
+      end)
+
+    # After the commit: each open LiveView of the user leaves for good.
+    with {:ok, %User{deactivated_at: %DateTime{}} = user} <- result do
+      Phoenix.PubSub.broadcast(You.PubSub, deactivation_topic(user), :user_deactivated)
+    end
+
+    result
+  end
+
+  @doc """
   Deactivates a user until `reactivate_user/1`: no log in, no session and no
   token. The password, the passkeys and the identity provider links stay.
 
@@ -1080,47 +1103,49 @@ defmodule You.Accounts do
   Returns `{:ok, user}`, or `{:error, :last_admin}` when no other admin can log
   in: then nobody could open the console.
   """
-  def deactivate_user(%User{} = user) do
-    result =
-      Repo.transact(fn ->
-        updated =
-          user
-          |> Ecto.Changeset.change(
-            deactivated_at: user.deactivated_at || DateTime.utc_now(:second),
-            confirmed_at: nil
-          )
-          |> Repo.update!()
-
-        if user.is_admin and not You.Admin.active_admin?() do
-          {:error, :last_admin}
-        else
-          delete_all_user_tokens(user)
-          You.DeviceAuthorizations.delete_approved(user)
-          {:ok, updated}
-        end
-      end)
-
-    with {:ok, _updated} <- result do
-      Phoenix.PubSub.broadcast(You.PubSub, deactivation_topic(user), :user_deactivated)
-    end
-
-    result
-  end
-
-  @doc "The `You.PubSub` topic that gets `:user_deactivated` for this user."
-  def deactivation_topic(%User{id: id}), do: "user:#{id}:deactivation"
+  def deactivate_user(%User{} = user), do: update_provisioned_user(user, %{active: false})
 
   @doc """
   Gives access back to a deactivated user. It also confirms the user, because
   the caller vouches for the email. Returns `{:ok, user}`.
   """
-  def reactivate_user(%User{} = user) do
+  def reactivate_user(%User{} = user), do: update_provisioned_user(user, %{active: true})
+
+  @doc "The `You.PubSub` topic that gets `:user_deactivated` for this user."
+  def deactivation_topic(%User{id: id}), do: "user:#{id}:deactivation"
+
+  defp change_provisioned_email(%User{email: email} = user, %{email: new}) when new != email,
+    do: user |> User.email_changeset(%{email: new}) |> Repo.update()
+
+  defp change_provisioned_email(user, _attrs), do: {:ok, user}
+
+  defp set_active(user, nil), do: {:ok, user}
+
+  defp set_active(user, true) do
     user
     |> Ecto.Changeset.change(
       deactivated_at: nil,
       confirmed_at: user.confirmed_at || DateTime.utc_now(:second)
     )
     |> Repo.update()
+  end
+
+  defp set_active(user, false) do
+    updated =
+      user
+      |> Ecto.Changeset.change(
+        deactivated_at: user.deactivated_at || DateTime.utc_now(:second),
+        confirmed_at: nil
+      )
+      |> Repo.update!()
+
+    if user.is_admin and not You.Admin.active_admin?() do
+      {:error, :last_admin}
+    else
+      delete_all_user_tokens(user)
+      You.DeviceAuthorizations.delete_approved(user)
+      {:ok, updated}
+    end
   end
 
   @doc """

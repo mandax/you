@@ -88,31 +88,31 @@ defmodule YouWeb.SCIM.UsersController do
   Location header.
   """
   def create(conn, params) do
-    attrs = UserMapper.from_scim(params)
+    case UserMapper.from_scim(params) do
+      {:ok, %{email: email} = attrs} -> insert_user(conn, email, attrs[:active])
+      {:ok, _attrs} -> scim_error(conn, 400, "userName is required")
+      {:error, reason} -> update_error(conn, reason)
+    end
+  end
 
-    case attrs[:email] do
-      nil ->
-        scim_error(conn, 400, "userName is required")
+  defp insert_user(conn, email, active) do
+    %User{}
+    |> User.email_changeset(%{email: email})
+    |> Ecto.Changeset.put_change(initial_state(active), DateTime.utc_now(:second))
+    |> Repo.insert()
+    |> case do
+      {:error, changeset} ->
+        # Provisioning systems re-POST users they have already sent, and
+        # SCIM says that is a 409, not a failure of the endpoint.
+        update_error(conn, changeset)
 
-      email ->
-        %User{}
-        |> User.email_changeset(%{email: email})
-        |> Ecto.Changeset.put_change(initial_state(attrs[:active]), DateTime.utc_now(:second))
-        |> Repo.insert()
-        |> case do
-          {:error, changeset} ->
-            # Provisioning systems re-POST users they have already sent, and
-            # SCIM says that is a 409, not a failure of the endpoint.
-            scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
+      {:ok, user} ->
+        :telemetry.execute([:you, :audit, :scim, :user, :create], %{}, %{
+          user_id: user.id,
+          email: user.email
+        })
 
-          {:ok, user} ->
-            :telemetry.execute([:you, :audit, :scim, :user, :create], %{}, %{
-              user_id: user.id,
-              email: user.email
-            })
-
-            create_response(conn, user)
-        end
+        create_response(conn, user)
     end
   end
 
@@ -141,7 +141,8 @@ defmodule YouWeb.SCIM.UsersController do
   PATCH /scim/v2/Users/:id
 
   Partially updates a SCIM User resource. Supports updating the `active` flag
-  and userName → email.
+  and userName → email, with `Operations` or at the top level of the body
+  (`You.SCIM.UserMapper.from_scim_patch/1`).
   """
   def patch(conn, params) do
     do_update(conn, params, &UserMapper.from_scim_patch/1)
@@ -178,35 +179,28 @@ defmodule YouWeb.SCIM.UsersController do
     with {:ok, id} <- parse_id(id),
          %User{} = user <- Repo.get(User, id),
          false <- User.anonymized?(user) do
-      attrs = mapper.(params)
-
-      renamed =
-        if Map.has_key?(attrs, :email) and attrs.email != user.email do
-          user |> User.email_changeset(%{email: attrs.email}) |> Repo.update()
-        else
-          {:ok, user}
-        end
-
-      case renamed do
-        {:error, changeset} ->
-          scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
-
-        {:ok, user} ->
-          active_response(conn, apply_active(user, Map.get(attrs, :active)))
-      end
+      apply_update(conn, user, mapper.(params))
     else
       _ -> scim_error(conn, 404, "User #{id} not found")
     end
   end
 
-  defp apply_active(user, nil), do: {:ok, user}
-  defp apply_active(user, true), do: Accounts.reactivate_user(user)
-  defp apply_active(user, false), do: Accounts.deactivate_user(user)
+  defp apply_update(conn, user, mapped) do
+    with {:ok, attrs} <- mapped,
+         {:ok, user} <- Accounts.update_provisioned_user(user, attrs) do
+      json(conn, UserMapper.to_scim(user))
+    else
+      {:error, reason} -> update_error(conn, reason)
+    end
+  end
 
-  defp active_response(conn, {:ok, user}), do: json(conn, UserMapper.to_scim(user))
+  defp update_error(conn, {scim_type, detail}), do: scim_error(conn, 400, detail, scim_type)
 
-  defp active_response(conn, {:error, :last_admin}),
+  defp update_error(conn, :last_admin),
     do: scim_error(conn, 409, "The last admin who can log in cannot be deactivated")
+
+  defp update_error(conn, %Ecto.Changeset{} = changeset),
+    do: scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
 
   defp list_response(conn, users, total, start_index) do
     resources = Enum.map(users, &UserMapper.to_scim/1)
@@ -232,14 +226,16 @@ defmodule YouWeb.SCIM.UsersController do
     |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
   end
 
-  defp scim_error(conn, status, detail) do
-    conn
-    |> put_status(status)
-    |> json(%{
+  defp scim_error(conn, status, detail, scim_type \\ nil) do
+    body = %{
       "schemas" => [@scim_error_schema],
       "status" => "#{status}",
       "detail" => detail
-    })
+    }
+
+    conn
+    |> put_status(status)
+    |> json(if(scim_type, do: Map.put(body, "scimType", scim_type), else: body))
   end
 
   # Parses the SCIM filter query param.
