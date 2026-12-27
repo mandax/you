@@ -173,7 +173,7 @@ defmodule YouWeb.Router do
       :console_legacy_redirect
     ]
 
-    live_session :admin, on_mount: {YouWeb.UserAuth, :default} do
+    live_session :admin, on_mount: {YouWeb.UserAuth, :require_admin} do
       live "/", ConsoleLive, :index
       live "/apps/new", AppLive.New, :new
       live "/apps/:slug", AppLive.Show, :show
