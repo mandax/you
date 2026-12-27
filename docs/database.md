@@ -12,6 +12,7 @@ erDiagram
         string hashed_password "nullable: nil for magic-link-only"
         boolean is_admin "default false"
         utc_datetime confirmed_at "nullable"
+        utc_datetime deactivated_at "nullable: set by SCIM active=false, no log in"
         string totp_secret "nullable: TOTP setup secret"
         boolean totp_enabled "default false"
         boolean email_2fa_enabled "default false"

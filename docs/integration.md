@@ -213,8 +213,8 @@ languages: point it at the JWKS URL and validate `exp`.
 ### 1.5 Revocation and introspection
 
 Local verification proves a token is authentic and unexpired, but it does not
-know whether the token was revoked (You keeps a JTI blocklist). When you need
-that check:
+know whether the token was revoked (You keeps a JTI blocklist) or whether its
+user can still log in. When you need that check:
 
 - `POST /oauth/introspect`: RFC 7662 token introspection. Client-authenticated
   (`client_id` + `client_secret`); returns whether the token is active and its

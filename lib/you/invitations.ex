@@ -179,10 +179,13 @@ defmodule You.Invitations do
   A new account is created confirmed and passwordless: the invitee proved the
   mailbox by opening the link, which is the same proof a magic-link login
   rests on, and they can set a password from their account page afterwards.
+
+  An account that cannot log in gives the refusal of
+  `You.Accounts.allow_log_in/1`, and the invitation stays unused.
   """
   def resolve_user(%Invitation{email: email}) do
     case Accounts.get_user_by_email(email) do
-      %User{} = user -> {:ok, user}
+      %User{} = user -> Accounts.allow_log_in(user)
       nil -> register_invitee(email)
     end
   end

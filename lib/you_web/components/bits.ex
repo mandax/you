@@ -19,6 +19,7 @@ defmodule YouWeb.Components.Bits do
     "idle" => "bg-signal-warn",
     "error" => "bg-signal-down",
     "terminated" => "bg-muted-foreground",
+    "deactivated" => "bg-muted-foreground",
     "healthy" => "bg-signal-ok",
     "degraded" => "bg-signal-warn",
     "down" => "bg-signal-down"
@@ -29,7 +30,8 @@ defmodule YouWeb.Components.Bits do
     "running" => "run",
     "idle" => "idle",
     "error" => "err",
-    "terminated" => "term"
+    "terminated" => "term",
+    "deactivated" => "off"
   }
 
   @doc """

@@ -286,7 +286,7 @@ defmodule You.DeviceAuthorizations do
 
   @doc """
   Deletes the requests that `user` approved for any app. Called when You
-  anonymizes the user.
+  anonymizes or deactivates the user.
   """
   def delete_approved(%User{id: user_id}) do
     Repo.delete_all(from r in DeviceAuthorization, where: r.user_id == ^user_id)

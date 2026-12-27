@@ -625,6 +625,43 @@ defmodule YouWeb.FederatedAuthControllerTest do
     end
   end
 
+  describe "a deactivated user" do
+    defp log_in_with_github(conn) do
+      {conn, state} = start_flow(conn, "github")
+      conn |> recycle() |> get(~p"/auth/github/callback", %{"code" => "c", "state" => state})
+    end
+
+    test "gets no session and no new link, and gets in again after the reactivation", %{
+      conn: conn
+    } do
+      user = You.AccountsFixtures.user_fixture()
+      github_mock!(user.email)
+      user = You.AccountsFixtures.deactivate_user(user)
+
+      metadata =
+        attach_and_await_audit(fn ->
+          refused = log_in_with_github(conn)
+          assert redirected_to(refused) == ~p"/users/log-in"
+
+          assert Phoenix.Flash.get(refused.assigns.flash, :error) ==
+                   "This account is deactivated."
+
+          refute get_session(refused, :user_token)
+        end)
+
+      assert %{result: :failure, reason: :user_deactivated} = metadata
+      refute Repo.get_by(You.Accounts.FederatedIdentity, user_id: user.id)
+
+      user = You.AccountsFixtures.reactivate_user(user)
+      assert build_conn() |> log_in_with_github() |> get_session(:user_token)
+      assert Repo.get_by(You.Accounts.FederatedIdentity, user_id: user.id)
+
+      # The same refusal through the link that exists now.
+      You.AccountsFixtures.deactivate_user(user)
+      refute build_conn() |> log_in_with_github() |> get_session(:user_token)
+    end
+  end
+
   describe "restore_flow_session/2 (#132 review): ctx is the sole carrier of the handoff back to the consumer app" do
     # `redirect_with_code/4` reads `callback_url`/`scopes`/`code_challenge`/
     # `state` from the *session* — `restore_flow_session/2` is what puts them

@@ -102,7 +102,7 @@ defmodule You.IAM.Server do
 
   Returns `{:ok, %{user_id, email, jwt, refresh_token}}` or `{:error, reason}`
   where reason is `:invalid_client` | `:not_first_party` | `:invalid_credentials`
-  | `:mfa_required` | `:invalid_mfa`. Only apps flagged `first_party` may use
+  | `:user_deactivated` | `:mfa_required` | `:invalid_mfa`. Only apps flagged `first_party` may use
   this; third-party apps must go through the redirect + consent flow.
   """
   def password_login(client_id, client_secret, params)
@@ -168,13 +168,15 @@ defmodule You.IAM.Server do
   @impl true
   def handle_call({:verify_token, jwt}, _from, state) do
     result =
-      with {:ok, claims} <- JWT.verify(jwt),
-           %Accounts.User{} = user <- Repo.get(Accounts.User, claims["sub"]),
-           false <- Accounts.User.anonymized?(user) do
-        {:ok, %{user_id: claims["sub"], email: claims["email"], role: claims["role"]}}
-      else
-        {:error, reason} -> {:error, reason}
-        _ -> {:error, :not_found}
+      case Accounts.verify_user_token(jwt) do
+        {:ok, claims, %Accounts.User{}} ->
+          {:ok, %{user_id: claims["sub"], email: claims["email"], role: claims["role"]}}
+
+        {:ok, _claims, nil} ->
+          {:error, :not_found}
+
+        {:error, reason} ->
+          {:error, reason}
       end
 
     {:reply, result, state}
@@ -414,9 +416,7 @@ defmodule You.IAM.Server do
   # The guest's own token is the proof: it is the only credential a guest has,
   # and it is what the app was handed when the guest was created.
   defp guest_from_token(jwt) do
-    with {:ok, %{"sub" => sub}} <- JWT.verify(jwt),
-         %{} = user <- Repo.get(You.Accounts.User, sub),
-         false <- Accounts.User.anonymized?(user) do
+    with {:ok, _claims, %Accounts.User{} = user} <- Accounts.verify_user_token(jwt) do
       if You.Guests.guest?(user), do: {:ok, user}, else: {:error, :not_a_guest}
     else
       _ -> {:error, :invalid_token}
@@ -513,10 +513,7 @@ defmodule You.IAM.Server do
     email = params[:email] || params["email"]
     password = params[:password] || params["password"]
 
-    case Accounts.get_user_by_email_and_password(email, password) do
-      nil -> {:error, :invalid_credentials}
-      user -> {:ok, user}
-    end
+    Accounts.authenticate_by_password(email, password)
   end
 
   defp verify_login_mfa(%{totp_enabled: true} = user, params) do

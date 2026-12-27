@@ -59,7 +59,7 @@ Events subscribe per endpoint:
 | `user.registered` | `user_id`, `email` |
 | `user.anonymized` | `user_id` |
 | `login:attempt` | `method`, `result`, `request_host_claimed` (the `Host` header, not validated; absent for the headless API), `user_id` and `email` (absent on a failure where You does not know them), `reason` on some failures |
-| `login:totp` | `user_id`, `result` |
+| `login:totp` | `user_id`, `result`, `reason` on some failures |
 | `admin:action` | `admin_user_id`, `action`, `target` |
 | `token:exchange` | `user_id`, `scopes` |
 | `token:revoke` | `user_id`, `jti` |

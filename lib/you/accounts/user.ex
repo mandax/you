@@ -7,6 +7,10 @@ defmodule You.Accounts.User do
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime
+    # Set by `You.Accounts.update_provisioned_user/2`. Not the same as an
+    # account that never confirmed its email: that account can log in, this one
+    # cannot.
+    field :deactivated_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
     field :totp_secret, :string
     field :totp_enabled, :boolean, default: false
@@ -162,6 +166,18 @@ defmodule You.Accounts.User do
   def anonymized?(%__MODULE__{email: email}), do: anonymized_email?(email)
 
   defp anonymized_email?(email), do: is_binary(email) and email =~ @anonymized_email
+
+  @doc """
+  Why this account can get no session and no token: `:user_anonymized`,
+  `:user_deactivated`, or nil when it can.
+  """
+  def block_reason(%__MODULE__{} = user) do
+    cond do
+      anonymized?(user) -> :user_anonymized
+      user.deactivated_at -> :user_deactivated
+      true -> nil
+    end
+  end
 
   @doc """
   Confirms the account by setting `confirmed_at`.

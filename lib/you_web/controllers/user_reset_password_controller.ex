@@ -36,7 +36,8 @@ defmodule YouWeb.UserResetPasswordController do
   end
 
   def create(conn, %{"user" => %{"email" => email}}) do
-    if user = Accounts.get_user_by_email(email) do
+    with %{} = user <- Accounts.get_user_by_email(email),
+         {:ok, user} <- Accounts.allow_log_in(user) do
       app_slug = get_session(conn, :branding_app_slug)
 
       link_params =

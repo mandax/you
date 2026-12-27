@@ -359,6 +359,7 @@ defmodule YouWeb.ConsoleLive do
     user = Admin.get_user!(id)
     Accounts.delete_all_user_tokens(user)
     audit_admin(socket, "logout_user", user.email)
+    YouWeb.UserAuth.disconnect_live_sockets(user)
 
     {:noreply,
      socket
@@ -369,6 +370,7 @@ defmodule YouWeb.ConsoleLive do
   def handle_event("anonymize_user", %{"id" => id}, socket) do
     user = Admin.get_user!(id)
     {:ok, _} = Accounts.anonymize_user(user)
+    YouWeb.UserAuth.disconnect_live_sockets(user)
     audit_admin(socket, "anonymize_user", user.email)
 
     {:noreply,
@@ -388,6 +390,7 @@ defmodule YouWeb.ConsoleLive do
     {:ok, _} = Accounts.disable_totp(user)
     Accounts.delete_all_user_tokens(user)
     audit_admin(socket, "reset_2fa", user.email)
+    YouWeb.UserAuth.disconnect_live_sockets(user)
 
     {:noreply,
      socket
@@ -541,6 +544,7 @@ defmodule YouWeb.ConsoleLive do
 
         role == "user" and user.is_admin ->
           Admin.demote_admin(user)
+          YouWeb.UserAuth.disconnect_live_sockets(user)
           audit_admin(socket, "demote_admin", user.email)
           load_users_page(socket)
 
@@ -1375,7 +1379,8 @@ defmodule YouWeb.ConsoleLive do
             options={[
               %{value: "", label: "all status"},
               %{value: "confirmed", label: "confirmed"},
-              %{value: "unconfirmed", label: "unconfirmed"}
+              %{value: "unconfirmed", label: "unconfirmed"},
+              %{value: "deactivated", label: "deactivated"}
             ]}
             on_change="filter_users"
             params={%{"filter_key" => "status"}}
@@ -1436,7 +1441,7 @@ defmodule YouWeb.ConsoleLive do
             {row.user.email}
           </td>
           <td phx-click="edit_user" phx-value-id={row.user.id} class="cursor-pointer px-3 py-2">
-            <.status_badge status={if row.user.confirmed_at, do: "running", else: "idle"} />
+            <.status_badge status={user_status(row.user)} />
           </td>
           <td
             phx-click="edit_user"
@@ -1578,6 +1583,10 @@ defmodule YouWeb.ConsoleLive do
     </div>
     """
   end
+
+  defp user_status(%{deactivated_at: %DateTime{}}), do: "deactivated"
+  defp user_status(%{confirmed_at: %DateTime{}}), do: "running"
+  defp user_status(_user), do: "idle"
 
   # Per-app roles for one user, condensed into a single cell.
   #

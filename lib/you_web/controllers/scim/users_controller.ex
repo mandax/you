@@ -7,6 +7,7 @@ defmodule YouWeb.SCIM.UsersController do
   alias You.Accounts.User
   alias You.Repo
   alias You.SCIM.UserMapper
+  alias YouWeb.UserAuth
 
   @scim_error_schema "urn:ietf:params:scim:api:messages:2.0:Error"
   @scim_list_schema "urn:ietf:params:scim:schemas:core:2.0:ListResponse"
@@ -84,34 +85,21 @@ defmodule YouWeb.SCIM.UsersController do
   POST /scim/v2/Users
 
   Creates a user from a SCIM User resource. The user is created as confirmed
-  (no password). Returns 201 with a Location header.
+  (no password), or as deactivated with `active: false`. Returns 201 with a
+  Location header.
   """
   def create(conn, params) do
-    attrs = UserMapper.from_scim(params)
+    with {:ok, %{email: _email} = attrs} <- UserMapper.from_scim(params),
+         {:ok, user} <- Accounts.create_provisioned_user(attrs) do
+      :telemetry.execute([:you, :audit, :scim, :user, :create], %{}, %{
+        user_id: user.id,
+        email: user.email
+      })
 
-    case attrs[:email] do
-      nil ->
-        scim_error(conn, 400, "userName is required")
-
-      email ->
-        %User{}
-        |> User.email_changeset(%{email: email, confirmed_at: DateTime.utc_now(:second)})
-        |> Ecto.Changeset.put_change(:confirmed_at, DateTime.utc_now(:second))
-        |> Repo.insert()
-        |> case do
-          {:error, changeset} ->
-            # Provisioning systems re-POST users they have already sent, and
-            # SCIM says that is a 409, not a failure of the endpoint.
-            scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
-
-          {:ok, user} ->
-            :telemetry.execute([:you, :audit, :scim, :user, :create], %{}, %{
-              user_id: user.id,
-              email: user.email
-            })
-
-            create_response(conn, user)
-        end
+      create_response(conn, user)
+    else
+      {:ok, _attrs} -> scim_error(conn, 400, "userName is required")
+      {:error, reason} -> error_response(conn, reason)
     end
   end
 
@@ -126,7 +114,8 @@ defmodule YouWeb.SCIM.UsersController do
   PUT /scim/v2/Users/:id
 
   Replaces a SCIM User resource. Supports updating userName → email
-  and the `active` flag.
+  and the `active` flag. `active: false` for the last admin who can log in is a
+  409.
   """
   def update(conn, params) do
     do_update(conn, params, &UserMapper.from_scim/1)
@@ -136,7 +125,8 @@ defmodule YouWeb.SCIM.UsersController do
   PATCH /scim/v2/Users/:id
 
   Partially updates a SCIM User resource. Supports updating the `active` flag
-  and userName → email.
+  and userName → email, with `Operations` or at the top level of the body
+  (`You.SCIM.UserMapper.from_scim_patch/1`).
   """
   def patch(conn, params) do
     do_update(conn, params, &UserMapper.from_scim_patch/1)
@@ -152,6 +142,7 @@ defmodule YouWeb.SCIM.UsersController do
     with {:ok, id} <- parse_id(id),
          %User{} = user <- Repo.get(User, id) do
       Accounts.anonymize_user(user)
+      UserAuth.disconnect_live_sockets(user)
 
       :telemetry.execute([:you, :audit, :scim, :user, :delete], %{}, %{
         user_id: user.id
@@ -173,57 +164,29 @@ defmodule YouWeb.SCIM.UsersController do
     with {:ok, id} <- parse_id(id),
          %User{} = user <- Repo.get(User, id),
          false <- User.anonymized?(user) do
-      attrs = mapper.(params)
-
-      renamed =
-        if Map.has_key?(attrs, :email) and attrs.email != user.email do
-          user |> User.email_changeset(%{email: attrs.email}) |> Repo.update()
-        else
-          {:ok, user}
-        end
-
-      case renamed do
-        {:error, changeset} ->
-          scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
-
-        {:ok, user} ->
-          user = apply_active(user, Map.get(attrs, :active))
-          json(conn, UserMapper.to_scim(user))
-      end
+      apply_update(conn, user, mapper.(params))
     else
       _ -> scim_error(conn, 404, "User #{id} not found")
     end
   end
 
-  defp apply_active(user, nil), do: user
-
-  defp apply_active(user, true) do
-    if user.confirmed_at do
-      user
+  defp apply_update(conn, user, mapped) do
+    with {:ok, attrs} <- mapped,
+         {:ok, user} <- Accounts.update_provisioned_user(user, attrs) do
+      if attrs[:active] == false, do: UserAuth.disconnect_live_sockets(user)
+      json(conn, UserMapper.to_scim(user))
     else
-      {:ok, updated} =
-        user
-        |> Ecto.Changeset.change(confirmed_at: DateTime.utc_now(:second))
-        |> Repo.update()
-
-      updated
+      {:error, reason} -> error_response(conn, reason)
     end
   end
 
-  defp apply_active(user, false) do
-    if user.confirmed_at do
-      Accounts.delete_all_user_tokens(user)
+  defp error_response(conn, {scim_type, detail}), do: scim_error(conn, 400, detail, scim_type)
 
-      {:ok, updated} =
-        user
-        |> Ecto.Changeset.change(confirmed_at: nil)
-        |> Repo.update()
+  defp error_response(conn, :last_admin),
+    do: scim_error(conn, 409, "The last admin who can log in cannot be deactivated")
 
-      updated
-    else
-      user
-    end
-  end
+  defp error_response(conn, %Ecto.Changeset{} = changeset),
+    do: scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
 
   defp list_response(conn, users, total, start_index) do
     resources = Enum.map(users, &UserMapper.to_scim/1)
@@ -237,8 +200,9 @@ defmodule YouWeb.SCIM.UsersController do
     })
   end
 
-  # A taken userName is a conflict; anything else the changeset rejects is a
-  # bad request.
+  # Provisioning systems re-POST users they have already sent, and SCIM says that
+  # is a 409, not a failure of the endpoint. A taken userName is a conflict;
+  # anything else the changeset rejects is a bad request.
   defp conflict_status(changeset) do
     if Keyword.has_key?(changeset.errors, :email), do: 409, else: 400
   end
@@ -249,14 +213,16 @@ defmodule YouWeb.SCIM.UsersController do
     |> Enum.map_join("; ", fn {field, msgs} -> "#{field} #{Enum.join(msgs, ", ")}" end)
   end
 
-  defp scim_error(conn, status, detail) do
-    conn
-    |> put_status(status)
-    |> json(%{
+  defp scim_error(conn, status, detail, scim_type \\ nil) do
+    body = %{
       "schemas" => [@scim_error_schema],
       "status" => "#{status}",
       "detail" => detail
-    })
+    }
+
+    conn
+    |> put_status(status)
+    |> json(if(scim_type, do: Map.put(body, "scimType", scim_type), else: body))
   end
 
   # Parses the SCIM filter query param.
