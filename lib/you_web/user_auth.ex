@@ -4,7 +4,6 @@ defmodule YouWeb.UserAuth do
   import Plug.Conn
   import Phoenix.Controller
 
-  alias Phoenix.LiveView
   alias You.Accounts
   alias You.Accounts.Scope
 
@@ -284,32 +283,37 @@ defmodule YouWeb.UserAuth do
   end
 
   @doc """
-  Used as an on_mount hook for LiveViews to fetch the current scope from the session.
+  The on_mount hooks of the LiveViews.
 
-  A LiveView checks the session only when it mounts, so an open one goes to the
-  log in page when You deactivates its user.
+  `:default` assigns the current scope from the session.
+
+  `:require_admin` also asks for an admin, at each mount. With no user it goes to
+  the log in page. A user who is not an admin gets a 404, as `require_admin/2`
+  gives.
   """
   def on_mount(:default, _params, session, socket) do
-    with token when is_binary(token) <- session["user_token"],
-         {user, _inserted_at} <- Accounts.get_user_by_session_token(token) do
-      {:cont,
-       socket
-       |> Phoenix.Component.assign(:current_scope, Scope.for_user(user))
-       |> leave_on_deactivation(user)}
-    else
-      _ ->
-        {:cont, Phoenix.Component.assign(socket, :current_scope, Scope.for_user(nil))}
+    {:cont, mount_current_scope(socket, session)}
+  end
+
+  def on_mount(:require_admin, _params, session, socket) do
+    socket = mount_current_scope(socket, session)
+
+    case socket.assigns.current_scope do
+      %Scope{user: %{is_admin: true}} -> {:cont, socket}
+      %Scope{} -> raise YouWeb.NotFoundError
+      nil -> {:halt, Phoenix.LiveView.redirect(socket, to: ~p"/users/log-in")}
     end
   end
 
-  defp leave_on_deactivation(socket, user) do
-    if LiveView.connected?(socket) do
-      :ok = Phoenix.PubSub.subscribe(You.PubSub, Accounts.deactivation_topic(user))
-    end
+  defp mount_current_scope(socket, session) do
+    user =
+      with token when is_binary(token) <- session["user_token"],
+           {user, _inserted_at} <- Accounts.get_user_by_session_token(token) do
+        user
+      else
+        _ -> nil
+      end
 
-    LiveView.attach_hook(socket, :deactivation, :handle_info, fn
-      :user_deactivated, socket -> {:halt, LiveView.redirect(socket, to: ~p"/users/log-in")}
-      _message, socket -> {:cont, socket}
-    end)
+    Phoenix.Component.assign(socket, :current_scope, Scope.for_user(user))
   end
 end
