@@ -191,50 +191,6 @@ defmodule YouWeb.WebAuthnControllerTest do
     end
   end
 
-  # Every Wax.new_registration_challenge/1 and Wax.new_authentication_challenge/1
-  # call must pass origin_verify_fun: {You.WebAuthn, :origin_matches?, []} —
-  # Wax's own default (Wax.origins_match?/2) is an exact match against the
-  # single configured origin and would silently refuse every subdomain,
-  # with the render gate still saying the host qualifies. The challenge
-  # round-trips through the session, so the wiring is directly checkable.
-  describe "origin_verify_fun wiring" do
-    setup :register_and_log_in_user
-
-    test "registration challenges carry it", %{conn: conn} do
-      conn = post(conn, ~p"/users/settings/passkeys/register/start", %{})
-
-      assert get_session(conn, :webauthn_challenge).origin_verify_fun ==
-               {You.WebAuthn, :origin_matches?, []}
-    end
-
-    test "authentication challenges with no allow_credentials carry it", %{conn: conn} do
-      conn =
-        conn
-        |> init_test_session(callback_url: nil)
-        |> post(~p"/users/log-in/passkey/start", %{})
-
-      assert get_session(conn, :webauthn_challenge).origin_verify_fun ==
-               {You.WebAuthn, :origin_matches?, []}
-    end
-
-    test "authentication challenges with allow_credentials carry it", %{conn: conn, user: user} do
-      {:ok, _passkey} =
-        You.Accounts.register_passkey(user, %{
-          credential_id: :crypto.strong_rand_bytes(16),
-          public_key: %{1 => 2, 3 => -7, -1 => 1, -2 => <<0::256>>, -3 => <<0::256>>},
-          sign_count: 0
-        })
-
-      conn =
-        conn
-        |> init_test_session(callback_url: nil)
-        |> post(~p"/users/log-in/passkey/start", %{"email" => user.email})
-
-      assert get_session(conn, :webauthn_challenge).origin_verify_fun ==
-               {You.WebAuthn, :origin_matches?, []}
-    end
-  end
-
   # The management page (view/remove) is not host-restricted — only adding a
   # new passkey is, since that's the part a non-qualifying host can't
   # actually complete.
@@ -311,7 +267,7 @@ defmodule YouWeb.WebAuthnControllerTest do
 
       conn = post(conn, ~p"/users/settings/passkeys/register/start")
       assert %{"publicKey" => %{"challenge" => challenge} = options} = json_response(conn, 200)
-      assert options["authenticatorSelection"]["residentKey"] == "preferred"
+      assert options["authenticatorSelection"]["residentKey"] == "required"
 
       conn =
         post(
@@ -389,13 +345,6 @@ defmodule YouWeb.WebAuthnControllerTest do
       for stored <- ["/users/settings?a=1", "//users/settings?a=1"] do
         conn = log_in_for(anonymous, user, user_return_to: stored)
         assert json_response(conn, 200) == %{"redirect" => "/users/settings?a=1"}
-      end
-    end
-
-    test "start of a log in refuses an email that is not text", %{anonymous: anonymous} do
-      for email <- [%{}, [], 1] do
-        conn = post(anonymous, ~p"/users/log-in/passkey/start", Jason.encode!(%{email: email}))
-        assert %{"error" => _} = json_response(conn, 400)
       end
     end
 
@@ -550,7 +499,9 @@ defmodule YouWeb.WebAuthnControllerTest do
 
     test "a log in without a challenge", %{anonymous: anonymous} do
       conn = post(anonymous, ~p"/users/log-in/passkey/finish", "{}")
-      assert %{"error" => "No challenge in session" <> _} = json_response(conn, 400)
+
+      assert %{"error" => "This passkey request is no longer valid" <> _} =
+               json_response(conn, 400)
 
       assert_receive {[:login, :attempt], %{result: :failure, reason: :no_challenge}}
     end
@@ -667,6 +618,134 @@ defmodule YouWeb.WebAuthnControllerTest do
     end
   end
 
+  describe "a challenge" do
+    setup :register_and_log_in_user
+
+    setup %{conn: conn} do
+      %{conn: from_browser(conn), anonymous: from_browser(build_conn())}
+    end
+
+    test "of a log in is valid one time", %{user: user, anonymous: anonymous} do
+      {credential_id, private_key} = add_passkey(user)
+      {started, challenge} = start(anonymous, ~p"/users/log-in/passkey/start")
+      # A synced passkey sends 0 each time, so its sign count refuses nothing.
+      body = assertion(credential_id, private_key, challenge, @user_verified, 0)
+
+      assert started |> finish_log_in(body) |> json_response(200)
+
+      again = finish_log_in(started, body)
+      assert %{"error" => _} = json_response(again, 400)
+      refute get_session(again, :user_token)
+    end
+
+    test "of a log in is used up by an answer that fails", %{user: user, anonymous: anonymous} do
+      {credential_id, private_key} = add_passkey(user)
+      {started, challenge} = start(anonymous, ~p"/users/log-in/passkey/start")
+      body = assertion(credential_id, private_key, challenge, @user_verified, 0)
+
+      assert started |> finish_log_in(%{body | rawId: "eA"}) |> json_response(401)
+      assert started |> finish_log_in(body) |> json_response(400)
+    end
+
+    test "of a registration is valid one time", %{conn: conn, user: user} do
+      {started, challenge} = start(conn, ~p"/users/settings/passkeys/register/start")
+
+      [first, second] =
+        for id <- ["first", "second"] do
+          {public_key, _private_key} = :crypto.generate_key(:ecdh, :secp256r1)
+
+          started
+          |> recycle_browser()
+          |> post(
+            ~p"/users/settings/passkeys/register/finish",
+            Jason.encode!(attestation(id, public_key, challenge))
+          )
+        end
+
+      assert json_response(first, 200)
+      assert %{"error" => _} = json_response(second, 400)
+      assert [%{credential_id: "first"}] = You.Accounts.list_user_passkeys(user)
+    end
+  end
+
+  describe "the sign count" do
+    setup do
+      user = You.AccountsFixtures.user_fixture()
+      {credential_id, private_key} = add_passkey(user)
+
+      log_in = fn count ->
+        build_conn()
+        |> from_browser()
+        |> log_in_with_passkey(credential_id, private_key, @user_verified, count)
+      end
+
+      %{log_in: log_in}
+    end
+
+    test "can stay 0", %{log_in: log_in} do
+      assert json_response(log_in.(0), 200)
+      assert json_response(log_in.(0), 200)
+    end
+
+    test "must go up when it is not 0", %{log_in: log_in} do
+      assert json_response(log_in.(5), 200)
+
+      for count <- [5, 4, 0] do
+        conn = log_in.(count)
+        assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+        refute get_session(conn, :user_token)
+      end
+
+      assert json_response(log_in.(6), 200)
+    end
+  end
+
+  describe "start of a log in" do
+    test "gives the same answer for each email", %{conn: conn} do
+      without = You.AccountsFixtures.user_fixture()
+      with_passkey = You.AccountsFixtures.user_fixture()
+      add_passkey(with_passkey)
+
+      answers =
+        for body <- [
+              %{},
+              %{email: "no-one@example.com"},
+              %{email: without.email},
+              %{email: with_passkey.email}
+            ] do
+          conn = conn |> from_browser() |> post(~p"/users/log-in/passkey/start", body)
+          assert %{"publicKey" => options} = json_response(conn, 200)
+          {challenge, options} = Map.pop!(options, "challenge")
+          assert byte_size(challenge) == 43
+          options
+        end
+
+      assert [%{"allowCredentials" => []}] = Enum.uniq(answers)
+    end
+
+    test "works for an account with many passkeys", %{conn: conn} do
+      user = You.AccountsFixtures.user_fixture()
+      [{credential_id, private_key} | _] = for _ <- 1..30, do: add_passkey(user)
+      conn = from_browser(conn)
+
+      started = post(conn, ~p"/users/log-in/passkey/start", Jason.encode!(%{email: user.email}))
+      %{"publicKey" => %{"challenge" => challenge}} = json_response(started, 200)
+      body = assertion(credential_id, private_key, challenge, @user_verified, 1)
+
+      assert started |> finish_log_in(body) |> json_response(200)
+    end
+  end
+
+  defp start(conn, path) do
+    conn = post(conn, path, "{}")
+    %{"publicKey" => %{"challenge" => challenge}} = json_response(conn, 200)
+    {conn, challenge}
+  end
+
+  defp finish_log_in(started, body) do
+    post(recycle_browser(started), ~p"/users/log-in/passkey/finish", Jason.encode!(body))
+  end
+
   defp create_app(attrs) do
     {:ok, app, _secret} =
       You.Admin.create_app(Map.merge(%{slug: "pk-flow", name: "Passkey Flow"}, attrs))
@@ -726,15 +805,9 @@ defmodule YouWeb.WebAuthnControllerTest do
     |> put_req_header("content-type", "application/json")
   end
 
-  defp log_in_with_passkey(conn, credential_id, private_key, flags \\ @user_verified) do
-    conn = post(conn, ~p"/users/log-in/passkey/start", "{}")
-    assert %{"publicKey" => %{"challenge" => challenge}} = json_response(conn, 200)
-
-    post(
-      recycle_browser(conn),
-      ~p"/users/log-in/passkey/finish",
-      Jason.encode!(assertion(credential_id, private_key, challenge, flags))
-    )
+  defp log_in_with_passkey(conn, credential_id, private_key, flags \\ @user_verified, count \\ 1) do
+    {conn, challenge} = start(conn, ~p"/users/log-in/passkey/start")
+    finish_log_in(conn, assertion(credential_id, private_key, challenge, flags, count))
   end
 
   defp recycle_browser(conn), do: conn |> recycle() |> from_browser()
@@ -767,9 +840,9 @@ defmodule YouWeb.WebAuthnControllerTest do
     })
   end
 
-  defp assertion(credential_id, private_key, challenge, flags) do
+  defp assertion(credential_id, private_key, challenge, flags, count \\ 1) do
     client_data = client_data("webauthn.get", challenge)
-    auth_data = :crypto.hash(:sha256, "example.com") <> <<flags, 1::32>>
+    auth_data = :crypto.hash(:sha256, "example.com") <> <<flags, count::32>>
     signed = auth_data <> :crypto.hash(:sha256, client_data)
 
     credential(credential_id, %{

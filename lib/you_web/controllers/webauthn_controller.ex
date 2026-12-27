@@ -46,8 +46,9 @@ defmodule YouWeb.WebAuthnController do
   @doc """
   Returns PublicKeyCredentialCreationOptions for the registration ceremony.
 
-  The challenge is persisted in the session so `finish_registration/2` can
-  verify the attestation response. Gated by `require_passkey_registration/2`:
+  The session keeps the bytes of the challenge, so that
+  `finish_registration/2` can verify the attestation response
+  (`You.WebAuthn.new_challenge/1`). Gated by `require_passkey_registration/2`:
   a host that does not qualify for the configured RP ID cannot complete a
   ceremony (`Wax.register/3` would fail origin verification), so it must
   not be offered a challenge either — the settings page hides the control,
@@ -75,21 +76,18 @@ defmodule YouWeb.WebAuthnController do
 
   ## The resident key
 
-  The log in page also accepts a passkey without an email. The browser then
-  finds only a discoverable credential (`residentKey`). The value is
-  `"preferred"`, not `"required"`, so that a security key without free space
-  can still register. Its user types the email first.
+  The log in never names the credentials of an account
+  (`start_authentication/2`), so the browser finds only a discoverable
+  credential. Thus `residentKey` is `"required"`: a security key without space
+  for one cannot register, because no log in could use it.
+  `requireResidentKey` says the same to a browser that knows only WebAuthn
+  Level 1.
   """
   def start_registration(conn, _params) do
     user = conn.assigns.current_scope.user
     existing_passkeys = Accounts.list_user_passkeys(user)
 
-    challenge =
-      Wax.new_registration_challenge(
-        attestation: "none",
-        user_verification: "preferred",
-        origin_verify_fun: {You.WebAuthn, :origin_matches?, []}
-      )
+    challenge = You.WebAuthn.new_challenge(:registration)
 
     options = %{
       publicKey: %{
@@ -104,9 +102,13 @@ defmodule YouWeb.WebAuthnController do
           %{type: "public-key", alg: -7},
           %{type: "public-key", alg: -257}
         ],
-        timeout: 120_000,
+        timeout: :timer.seconds(challenge.timeout),
         attestation: "none",
-        authenticatorSelection: %{residentKey: "preferred", userVerification: "preferred"},
+        authenticatorSelection: %{
+          residentKey: "required",
+          requireResidentKey: true,
+          userVerification: "preferred"
+        },
         excludeCredentials:
           Enum.map(existing_passkeys, fn pk ->
             %{id: Base.url_encode64(pk.credential_id, padding: false), type: "public-key"}
@@ -115,7 +117,7 @@ defmodule YouWeb.WebAuthnController do
     }
 
     conn
-    |> put_session(:webauthn_challenge, challenge)
+    |> put_session(:webauthn_challenge, challenge.bytes)
     |> json(options)
   end
 
@@ -125,7 +127,7 @@ defmodule YouWeb.WebAuthnController do
   def finish_registration(conn, params) do
     user = conn.assigns.current_scope.user
 
-    with challenge when not is_nil(challenge) <- get_session(conn, :webauthn_challenge),
+    with {:ok, challenge} <- take_challenge(conn, :registration),
          {:ok, raw_id} <- decode_param(params["rawId"] || params["id"]),
          {:ok, att_obj} <- decode_response(params, "attestationObject"),
          {:ok, cdj} <- decode_response(params, "clientDataJSON"),
@@ -143,9 +145,7 @@ defmodule YouWeb.WebAuthnController do
              label: params["label"]
            }) do
         {:ok, passkey} ->
-          conn
-          |> put_session(:webauthn_challenge, nil)
-          |> json(%{success: true, id: passkey.id})
+          json(conn, %{success: true, id: passkey.id})
 
         {:error, changeset} ->
           conn
@@ -153,10 +153,8 @@ defmodule YouWeb.WebAuthnController do
           |> json(%{error: "Failed to save credential", details: inspect(changeset.errors)})
       end
     else
-      nil ->
-        conn
-        |> put_status(400)
-        |> json(%{error: "No challenge in session. Please start again."})
+      {:error, :no_challenge} ->
+        no_challenge(conn)
 
       {:error, reason} ->
         conn
@@ -168,63 +166,25 @@ defmodule YouWeb.WebAuthnController do
   @doc """
   Returns PublicKeyCredentialRequestOptions for the authentication ceremony.
 
-  If an `email` param is provided, only that user's passkeys are offered as
-  `allowCredentials`. Otherwise the browser may use any discoverable credential.
+  The answer is the same for each request. `allowCredentials` is always empty,
+  so the browser offers each discoverable credential that it has for You. An
+  `email` param has no effect.
   """
-  def start_authentication(conn, params)
-
-  def start_authentication(conn, %{"email" => email})
-      when not is_binary(email) and not is_nil(email) do
-    conn
-    |> put_status(400)
-    |> json(%{error: "The email is not valid."})
-  end
-
-  def start_authentication(conn, params) do
-    passkeys =
-      if email = params["email"] do
-        case Accounts.get_user_by_email(email) do
-          %Accounts.User{} = user -> Accounts.list_user_passkeys(user)
-          nil -> []
-        end
-      else
-        []
-      end
-
-    allow_credentials =
-      Enum.map(passkeys, fn pk ->
-        {pk.credential_id, Passkey.decode_cose_key(pk.public_key)}
-      end)
-
-    challenge =
-      if allow_credentials == [] do
-        Wax.new_authentication_challenge(
-          user_verification: "preferred",
-          origin_verify_fun: {You.WebAuthn, :origin_matches?, []}
-        )
-      else
-        Wax.new_authentication_challenge(
-          allow_credentials: allow_credentials,
-          user_verification: "preferred",
-          origin_verify_fun: {You.WebAuthn, :origin_matches?, []}
-        )
-      end
+  def start_authentication(conn, _params) do
+    challenge = You.WebAuthn.new_challenge(:authentication)
 
     options = %{
       publicKey: %{
         challenge: Base.url_encode64(challenge.bytes, padding: false),
-        timeout: 120_000,
+        timeout: :timer.seconds(challenge.timeout),
         rpId: challenge.rp_id,
-        allowCredentials:
-          Enum.map(passkeys, fn pk ->
-            %{id: Base.url_encode64(pk.credential_id, padding: false), type: "public-key"}
-          end),
+        allowCredentials: [],
         userVerification: "preferred"
       }
     }
 
     conn
-    |> put_session(:webauthn_challenge, challenge)
+    |> put_session(:webauthn_challenge, challenge.bytes)
     |> json(options)
   end
 
@@ -232,8 +192,8 @@ defmodule YouWeb.WebAuthnController do
   Verifies the assertion response and logs the user in.
 
   Looks up the credential by ID, finds the owning user, verifies the
-  signature via `Wax.authenticate/6`, and updates the sign count. The log in
-  then ends as each other log in does (`YouWeb.OAuthFlow.finish_login/3`).
+  signature via `Wax.authenticate/6`, and checks and stores the sign count.
+  The log in then ends as each other log in does (`YouWeb.OAuthFlow.finish_login/3`).
 
   It makes no session in two cases: the account still has to meet its second
   factor (`complete_login/3` below), or the flow belongs to a native app that
@@ -244,7 +204,7 @@ defmodule YouWeb.WebAuthnController do
   sees the address.
   """
   def finish_authentication(conn, params) do
-    with {:ok, challenge} <- fetch_challenge(conn),
+    with {:ok, challenge} <- take_challenge(conn, :authentication),
          {:ok, raw_id} <- decode_param(params["rawId"] || params["id"]),
          {:ok, passkey} <- fetch_passkey(raw_id),
          {:ok, user} <- load_user(passkey) do
@@ -265,13 +225,10 @@ defmodule YouWeb.WebAuthnController do
          {:ok, auth_data} <-
            guard_wax(fn ->
              Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}])
-           end) do
-      Accounts.update_passkey_sign_count(passkey, auth_data.sign_count)
+           end),
+         :ok <- Accounts.update_passkey_sign_count(passkey, auth_data.sign_count) do
       audit_login(conn, Map.put(who, :result, :success))
-
-      conn
-      |> put_session(:webauthn_challenge, nil)
-      |> complete_login(user, auth_data)
+      complete_login(conn, user, auth_data)
     else
       {:error, reason} -> refuse_login(conn, who, reason)
     end
@@ -282,11 +239,7 @@ defmodule YouWeb.WebAuthnController do
     login_error(conn, reason)
   end
 
-  defp login_error(conn, :no_challenge) do
-    conn
-    |> put_status(400)
-    |> json(%{error: "No challenge in session. Please start again."})
-  end
+  defp login_error(conn, :no_challenge), do: no_challenge(conn)
 
   defp login_error(conn, reason) do
     conn
@@ -400,11 +353,13 @@ defmodule YouWeb.WebAuthnController do
       {:error, :malformed}
   end
 
-  defp fetch_challenge(conn) do
-    case get_session(conn, :webauthn_challenge) do
-      nil -> {:error, :no_challenge}
-      challenge -> {:ok, challenge}
-    end
+  defp take_challenge(conn, type),
+    do: You.WebAuthn.take_challenge(type, get_session(conn, :webauthn_challenge))
+
+  defp no_challenge(conn) do
+    conn
+    |> put_status(400)
+    |> json(%{error: "This passkey request is no longer valid. Please start again."})
   end
 
   defp fetch_passkey(credential_id) do

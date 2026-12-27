@@ -1448,17 +1448,28 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Updates the sign count for a passkey after successful authentication.
+  Stores the sign count of an authentication, if it is valid.
 
-  This is used for clone detection: if the stored sign count is ever *greater*
-  than the one returned by the authenticator, the credential may have been
-  cloned and should be rejected.
+  The count must be greater than the stored count (WebAuthn section 7.2). The
+  exception is an authenticator with no counter, for example a synced passkey:
+  it always sends 0, and the stored count is also 0.
+
+  The condition is in the update, so only one of two requests with the same
+  count passes. Returns `:ok` or `{:error, :sign_count_not_greater}`.
   """
-  def update_passkey_sign_count(%Passkey{} = passkey, sign_count)
+  def update_passkey_sign_count(%Passkey{id: id}, sign_count)
       when is_integer(sign_count) and sign_count >= 0 do
-    passkey
-    |> Ecto.Changeset.change(sign_count: sign_count)
-    |> Repo.update()
+    accepted =
+      from p in Passkey,
+        where: p.id == ^id,
+        where: p.sign_count < ^sign_count or (p.sign_count == 0 and ^sign_count == 0)
+
+    case Repo.update_all(accepted,
+           set: [sign_count: sign_count, updated_at: DateTime.utc_now(:second)]
+         ) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :sign_count_not_greater}
+    end
   end
 
   @doc """

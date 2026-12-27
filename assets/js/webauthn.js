@@ -139,12 +139,11 @@ export async function registerPasskey(startUrl, finishUrl, csrfToken, label) {
 
 // ── Authentication ──────────────────────────────────
 
-export async function authenticatePasskey(startUrl, finishUrl, email) {
+export async function authenticatePasskey(startUrl, finishUrl) {
   const csrfToken =
     document.querySelector("meta[name='csrf-token']")?.getAttribute("content") || ""
 
   // 1. Fetch authentication options from the server
-  const body = email ? JSON.stringify({email}) : "{}"
   const startRes = await fetch(startUrl, {
     method: "POST",
     headers: {
@@ -152,7 +151,7 @@ export async function authenticatePasskey(startUrl, finishUrl, email) {
       "Content-Type": "application/json",
       "Accept": "application/json",
     },
-    body,
+    body: "{}",
   })
   if (!startRes.ok) {
     throw await responseError(startRes, "Failed to start authentication")

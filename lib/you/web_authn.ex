@@ -24,7 +24,77 @@ defmodule You.WebAuthn do
   module offers: an RP ID that spans a zone also lets any other host in that
   zone request assertions for You's credentials, so the fix for a host that
   does not qualify is a hostname under the pinned RP ID, never a broader ID.
+
+  ## Challenges
+
+  `new_challenge/1` stores each challenge in the database, and
+  `take_challenge/2` deletes it. Thus a challenge is valid one time, for
+  120 seconds, also after a restart. The session holds only the bytes of
+  the challenge, which bind it to the browser that asked for it.
   """
+
+  import Ecto.Query
+
+  alias You.Repo
+  alias You.WebAuthn.Challenge
+
+  @challenge_validity_seconds 120
+
+  @doc """
+  Makes and stores a challenge for a `:registration` or an `:authentication`.
+  Returns the `Wax.Challenge`.
+  """
+  def new_challenge(type) do
+    challenge = build_challenge(type, [])
+    Repo.insert!(%Challenge{type: type, bytes: challenge.bytes})
+    challenge
+  end
+
+  @doc """
+  Uses up the challenge with these `bytes`.
+
+  Returns `{:ok, challenge}` one time. Returns `{:error, :no_challenge}` for a
+  challenge that is unknown, used, expired or of the other type. One `DELETE`
+  finds and uses up the row, so only one of two requests at the same time gets
+  the challenge.
+  """
+  def take_challenge(type, bytes) when is_binary(bytes) do
+    unexpired =
+      from c in Challenge,
+        where: c.bytes == ^bytes and c.type == ^type and c.inserted_at > ^challenge_cutoff()
+
+    case Repo.delete_all(unexpired) do
+      {1, _} -> {:ok, build_challenge(type, bytes: bytes)}
+      {0, _} -> {:error, :no_challenge}
+    end
+  end
+
+  def take_challenge(_type, _bytes), do: {:error, :no_challenge}
+
+  @doc """
+  Deletes the challenges that expired with no answer. Called from
+  `You.Accounts.JtiCleanup`.
+  """
+  def cleanup_expired_challenges do
+    Repo.delete_all(from c in Challenge, where: c.inserted_at <= ^challenge_cutoff())
+  end
+
+  defp challenge_cutoff,
+    do: DateTime.add(DateTime.utc_now(), -@challenge_validity_seconds, :second)
+
+  defp build_challenge(type, opts) do
+    opts =
+      [
+        user_verification: "preferred",
+        origin_verify_fun: {__MODULE__, :origin_matches?, []},
+        timeout: @challenge_validity_seconds
+      ] ++ opts
+
+    case type do
+      :registration -> Wax.new_registration_challenge([attestation: "none"] ++ opts)
+      :authentication -> Wax.new_authentication_challenge(opts)
+    end
+  end
 
   @doc "The relying-party ID `wax_` was configured with at boot."
   def rp_id, do: Application.fetch_env!(:wax_, :rp_id)
@@ -73,8 +143,7 @@ defmodule You.WebAuthn do
   end
 
   @doc """
-  The `origin_verify_fun` MFA passed to `Wax.new_registration_challenge/1`
-  and `Wax.new_authentication_challenge/1`.
+  The `origin_verify_fun` MFA of each challenge that `new_challenge/1` makes.
 
   `Wax`'s default (`Wax.origins_match?/2`) is an exact match against the
   single configured `origin`, so it accepts the canonical host and refuses

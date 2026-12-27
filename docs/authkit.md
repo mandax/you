@@ -56,7 +56,7 @@ with any supported method:
 
 - **Password**,
 - **Magic link** (sent to their email),
-- **Passkey** (WebAuthn),
+- **Passkey** (WebAuthn; a security key must be able to store the passkey),
 - **Social login**: "Sign in with Google / GitHub / …" (see section 6).
 
 If the account has a second factor enrolled — TOTP or an emailed code — it is
