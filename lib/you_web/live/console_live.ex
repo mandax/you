@@ -359,6 +359,7 @@ defmodule YouWeb.ConsoleLive do
     user = Admin.get_user!(id)
     Accounts.delete_all_user_tokens(user)
     audit_admin(socket, "logout_user", user.email)
+    YouWeb.UserAuth.disconnect_live_sockets(user)
 
     {:noreply,
      socket
@@ -389,6 +390,7 @@ defmodule YouWeb.ConsoleLive do
     {:ok, _} = Accounts.disable_totp(user)
     Accounts.delete_all_user_tokens(user)
     audit_admin(socket, "reset_2fa", user.email)
+    YouWeb.UserAuth.disconnect_live_sockets(user)
 
     {:noreply,
      socket

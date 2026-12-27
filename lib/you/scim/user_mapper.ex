@@ -40,9 +40,9 @@ defmodule You.SCIM.UserMapper do
   ignored.
 
   The names are not case-sensitive (RFC 7643 section 2.1), and can have the URN
-  of the User schema as a prefix, or be below that URN in a map. `active` can also be the string "true" or
-  "false" in any case, which some directories send. An attribute that is null
-  has no value, as an attribute that is absent.
+  of the User schema as a prefix, or be below that URN in a map. `active` can
+  also be the string "true" or "false" in any case, which some directories send.
+  An attribute that is null has no value, as an attribute that is absent.
 
   Returns `{:ok, attrs}` or `{:error, {scim_type, detail}}`, where `scim_type`
   is an error keyword of RFC 7644 section 3.12.

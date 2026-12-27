@@ -201,8 +201,8 @@ defmodule YouWeb.SCIM.UsersController do
   end
 
   # Provisioning systems re-POST users they have already sent, and SCIM says that
-  # is a 409, not a failure of the endpoint. A taken userName is a conflict; anything else the changeset rejects is a
-  # bad request.
+  # is a 409, not a failure of the endpoint. A taken userName is a conflict;
+  # anything else the changeset rejects is a bad request.
   defp conflict_status(changeset) do
     if Keyword.has_key?(changeset.errors, :email), do: 409, else: 400
   end

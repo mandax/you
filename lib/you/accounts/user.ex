@@ -7,8 +7,9 @@ defmodule You.Accounts.User do
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime
-    # Set by `You.Accounts.update_provisioned_user/2`. Not the same as an account that
-    # never confirmed its email: that account can log in, this one cannot.
+    # Set by `You.Accounts.update_provisioned_user/2`. Not the same as an
+    # account that never confirmed its email: that account can log in, this one
+    # cannot.
     field :deactivated_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
     field :totp_secret, :string

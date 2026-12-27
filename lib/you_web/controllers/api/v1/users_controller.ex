@@ -61,6 +61,7 @@ defmodule YouWeb.API.V1.UsersController do
 
       user ->
         :ok = Accounts.delete_all_user_tokens(user)
+        YouWeb.UserAuth.disconnect_live_sockets(user)
         json(conn, %{data: JSON.user_json(user)})
     end
   end
