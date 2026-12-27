@@ -85,6 +85,36 @@ defmodule You.Accounts do
   end
 
   @doc """
+  Verifies a JWT of You and the account of its subject.
+
+  Returns `{:ok, claims, user}`. A token with no user subject (a service token)
+  gives nil as the user. A user who is gone or cannot log in gives
+  `{:error, :not_found}`; else the error is that of `You.JWT.verify/1`.
+  """
+  def verify_user_token(jwt) when is_binary(jwt) do
+    with {:ok, claims} <- You.JWT.verify(jwt),
+         {:ok, user} <- token_subject(claims) do
+      {:ok, claims, user}
+    end
+  end
+
+  # An app can set `type` with a custom claim, but not `sub`: only a service
+  # token has the slug of an app there.
+  defp token_subject(%{"type" => "service", "sub" => slug}) when is_binary(slug), do: {:ok, nil}
+
+  defp token_subject(%{"sub" => sub}) do
+    with {:ok, id} <- Ecto.Type.cast(:id, sub),
+         %User{} = user <- Repo.get(User, id),
+         nil <- User.block_reason(user) do
+      {:ok, user}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp token_subject(_claims), do: {:ok, nil}
+
+  @doc """
   Gets a single user.
 
   Raises `Ecto.NoResultsError` if the User does not exist.

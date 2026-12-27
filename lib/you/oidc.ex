@@ -75,21 +75,23 @@ defmodule You.OIDC do
 
   @doc """
   Returns the userinfo claims for a valid access token, or
-  `{:error, reason}` when the token is invalid, expired, or revoked.
+  `{:error, reason}` when the token is invalid, expired, or revoked, or its
+  user is gone or cannot log in.
   """
   def userinfo_claims(access_token) when is_binary(access_token) do
-    with {:ok, claims} <- JWT.verify(access_token) do
+    with {:ok, claims, _user} <- Accounts.verify_user_token(access_token) do
       {:ok, Map.take(claims, @userinfo_claims)}
     end
   end
 
   @doc """
   RFC 7662 introspection: `active: true` plus the token claims for a valid
-  token, `active: false` for anything else (invalid, expired, revoked).
+  token, `active: false` for anything else (invalid, expired, revoked, or of a
+  user who is gone or cannot log in).
   """
   def introspect(token) when is_binary(token) do
-    case JWT.verify(token) do
-      {:ok, claims} -> Map.merge(%{"active" => true}, claims)
+    case Accounts.verify_user_token(token) do
+      {:ok, claims, _user} -> Map.merge(%{"active" => true}, claims)
       {:error, _reason} -> %{"active" => false}
     end
   end
