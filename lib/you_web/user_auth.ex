@@ -168,17 +168,35 @@ defmodule YouWeb.UserAuth do
 
   @doc """
   Plug for routes that require sudo mode.
+
+  A page redirects to the log in page, and the user returns to it after the log
+  in. A JSON route answers 403 with `reauthenticate: true`. The JavaScript of
+  the page then loads the page again, and the page redirects.
+
+  ## Options
+
+    * `:return_to` - The page that the user returns to. The default is the page
+      of a GET request, and the account page for the other methods.
   """
-  def require_sudo_mode(conn, _opts) do
+  def require_sudo_mode(conn, opts) do
     if Accounts.sudo_mode?(conn.assigns.current_scope.user, -10) do
       conn
     else
-      conn
-      |> put_flash(:error, "You must re-authenticate to access this page.")
-      |> maybe_store_return_to()
-      |> redirect(to: ~p"/users/log-in")
-      |> halt()
+      conn |> refuse_sudo_mode(get_format(conn), opts[:return_to]) |> halt()
     end
+  end
+
+  defp refuse_sudo_mode(conn, "json", _return_to) do
+    conn
+    |> put_status(403)
+    |> json(%{error: "You must re-authenticate to continue.", reauthenticate: true})
+  end
+
+  defp refuse_sudo_mode(conn, _format, return_to) do
+    conn
+    |> put_flash(:error, "You must re-authenticate to access this page.")
+    |> store_return_to(return_to)
+    |> redirect(to: ~p"/users/log-in")
   end
 
   @doc """
@@ -232,6 +250,9 @@ defmodule YouWeb.UserAuth do
       |> halt()
     end
   end
+
+  defp store_return_to(conn, nil), do: maybe_store_return_to(conn)
+  defp store_return_to(conn, path), do: put_session(conn, :user_return_to, path)
 
   defp maybe_store_return_to(%{method: "GET"} = conn) do
     put_session(conn, :user_return_to, current_path(conn))

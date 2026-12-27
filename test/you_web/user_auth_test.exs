@@ -209,6 +209,7 @@ defmodule YouWeb.UserAuthTest do
 
       conn =
         conn
+        |> Phoenix.Controller.put_format("html")
         |> fetch_flash()
         |> assign(:current_scope, Scope.for_user(user))
         |> UserAuth.require_sudo_mode([])

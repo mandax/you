@@ -2,6 +2,7 @@ defmodule YouWeb.WebAuthnController do
   use YouWeb, :controller
 
   import YouWeb.AuthMethods, only: [enabled?: 2]
+  import YouWeb.UserAuth, only: [require_sudo_mode: 2]
 
   require Logger
 
@@ -24,6 +25,10 @@ defmodule YouWeb.WebAuthnController do
   """
   def registration_available?(conn),
     do: You.Settings.enabled?(:feature_passkeys) and You.WebAuthn.available_for_host?(conn.host)
+
+  plug :require_sudo_mode,
+       [return_to: "/users/settings/passkeys"]
+       when action in [:index, :delete_passkey, :start_registration, :finish_registration]
 
   plug :require_passkey_login when action in [:start_authentication, :finish_authentication]
   plug :require_passkey_registration when action in [:start_registration, :finish_registration]

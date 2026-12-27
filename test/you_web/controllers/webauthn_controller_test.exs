@@ -736,6 +736,47 @@ defmodule YouWeb.WebAuthnControllerTest do
     end
   end
 
+  describe "a log in that is not recent" do
+    setup :register_and_log_in_user
+
+    @describetag token_authenticated_at: DateTime.add(DateTime.utc_now(:second), -11, :minute)
+
+    test "goes to the log in page, then back to the passkeys page", %{conn: conn, user: user} do
+      conn = get(conn, ~p"/users/settings/passkeys")
+      assert redirected_to(conn) == ~p"/users/log-in"
+
+      html = conn |> recycle() |> get(~p"/users/log-in") |> html_response(200)
+      assert html =~ ~s(id="passkey-login")
+
+      {credential_id, private_key} = add_passkey(user)
+      conn = conn |> recycle_browser() |> log_in_with_passkey(credential_id, private_key)
+      assert json_response(conn, 200) == %{"redirect" => ~p"/users/settings/passkeys"}
+
+      conn = conn |> recycle() |> put_req_header("accept", "text/html")
+      assert conn |> get(~p"/users/settings/passkeys") |> html_response(200)
+    end
+
+    test "removes no passkey", %{conn: conn, user: user} do
+      add_passkey(user)
+      [passkey] = You.Accounts.list_user_passkeys(user)
+
+      conn = delete(conn, ~p"/users/settings/passkeys/#{passkey.id}")
+      assert redirected_to(conn) == ~p"/users/log-in"
+      assert get_session(conn, :user_return_to) == ~p"/users/settings/passkeys"
+      assert [_] = You.Accounts.list_user_passkeys(user)
+    end
+
+    test "adds no passkey and tells the page", %{conn: conn} do
+      for path <- [
+            ~p"/users/settings/passkeys/register/start",
+            ~p"/users/settings/passkeys/register/finish"
+          ] do
+        conn = conn |> from_browser() |> post(path, "{}")
+        assert %{"error" => _, "reauthenticate" => true} = json_response(conn, 403)
+      end
+    end
+  end
+
   defp start(conn, path) do
     conn = post(conn, path, "{}")
     %{"publicKey" => %{"challenge" => challenge}} = json_response(conn, 200)

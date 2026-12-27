@@ -139,7 +139,7 @@
     <div
       :if={
         ("social" in @methods and @providers != []) or
-          ("passkey" in @methods and !@current_scope)
+          "passkey" in @methods
       }
       class="space-y-3"
     >
@@ -153,7 +153,7 @@
         Sign in with {provider.display_name}
       </.button>
       <button
-        :if={"passkey" in @methods and !@current_scope}
+        :if={"passkey" in @methods}
         id="passkey-login"
         type="button"
         data-start-url={~p"/users/log-in/passkey/start"}
