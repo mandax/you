@@ -175,7 +175,7 @@ defmodule YouWeb.HeadlessAuthController do
   defp error_response(:user_deactivated),
     do:
       {:forbidden,
-       %{error: "account_deactivated", error_description: "This account is deactivated."}}
+       %{error: "user_deactivated", error_description: "This account is deactivated."}}
 
   defp error_response(:guests_disabled),
     do:
