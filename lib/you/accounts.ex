@@ -976,14 +976,12 @@ defmodule You.Accounts do
   and approved device requests are deleted.
   """
   def anonymize_user(%User{} = user) do
-    uuid = Ecto.UUID.generate()
-
     result =
       Repo.transact(fn ->
         updated =
           user
           |> Ecto.Changeset.change(%{
-            email: "redacted-#{uuid}@anonymized.you",
+            email: User.anonymized_email(),
             hashed_password: nil,
             totp_secret: nil,
             totp_enabled: false,

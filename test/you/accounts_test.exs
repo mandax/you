@@ -160,6 +160,27 @@ defmodule You.AccountsTest do
       assert new_user.id != user.id
     end
 
+    test "only its own email form is anonymized, and no person can choose that form" do
+      {:ok, anonymized} = Accounts.anonymize_user(AccountsFixtures.user_fixture())
+      assert Accounts.User.anonymized?(anonymized)
+
+      uuid = Ecto.UUID.generate()
+
+      for email <- [
+            "redacted-#{uuid}@example.com",
+            "redacted-team@anonymized.you",
+            "x-redacted-#{uuid}@anonymized.you"
+          ] do
+        assert {:ok, user} = Accounts.register_user(%{email: email})
+        refute Accounts.User.anonymized?(user)
+      end
+
+      assert {:error, changeset} =
+               Accounts.register_user(%{email: "redacted-#{uuid}@anonymized.you"})
+
+      assert %{email: ["is reserved"]} = errors_on(changeset)
+    end
+
     test "refuses a log in through a link to an anonymized user" do
       user = AccountsFixtures.user_fixture()
       {:ok, user} = Accounts.anonymize_user(user)
