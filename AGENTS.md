@@ -1,5 +1,15 @@
 This is a web application written using the Phoenix web framework.
 
+## This project is open source
+
+**This project is open source, and other people host it.** Our own instance is only one of them. Think of all of them in each decision:
+
+- **Risk:** judge a bug or a security gap by its effect on any instance, with many users, admins and apps. "Our instance has one user" does not make a risk low.
+- **Upgrade:** each release must work for an Operator who knows only the release notes. A step that the Operator must do is a breaking change (`docs/ops/release.md`).
+- **Defaults and docs:** do not write code, defaults or docs that fit only our instance, our hosts or our apps.
+- **Public text:** code, commits, PRs, issues and release notes are public, with their edit history. Do not put secrets, private host names or personal data in them.
+- **Security repairs:** before the release is out, the public text says what the code now does, not how to attack the released version. After the release, tell the Operators that they must upgrade.
+
 ## Project guidelines
 
 - Use `mix precommit` alias when you are done with all changes and fix any pending issues

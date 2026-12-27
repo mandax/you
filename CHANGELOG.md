@@ -10,6 +10,13 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.7.5](https://github.com/mandax/you/compare/v0.7.4...v0.7.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **console:** check the session and the admin role at each mount ([#213](https://github.com/mandax/you/issues/213)) ([1308635](https://github.com/mandax/you/commit/1308635a4360d0de87089f4251bf9967ce24db2e))
+
 ## [0.7.4](https://github.com/mandax/you/compare/v0.7.3...v0.7.4) (2026-12-27)
 
 
