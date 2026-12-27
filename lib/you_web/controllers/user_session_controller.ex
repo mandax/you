@@ -196,13 +196,15 @@ defmodule YouWeb.UserSessionController do
 
         YouWeb.SecondFactor.complete_login(conn, user, "Welcome back!", user_params)
 
-      {:error, :invalid_credentials} ->
-        :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
-          email: email,
-          method: "password",
-          result: :failure,
-          request_host_claimed: conn.host
-        })
+      {:error, :user_deactivated} ->
+        audit_failure(conn, "password", %{email: email, reason: :user_deactivated})
+
+        conn
+        |> put_flash(:error, "This account is deactivated.")
+        |> redirect(to: ~p"/users/log-in")
+
+      {:error, _reason} ->
+        audit_failure(conn, "password", %{email: email})
 
         form = Phoenix.Component.to_form(user_params, as: "user")
 
@@ -210,26 +212,14 @@ defmodule YouWeb.UserSessionController do
         conn
         |> put_flash(:error, "Invalid email or password")
         |> render_login(form)
-
-      {:error, reason} ->
-        audit_refusal(conn, %{email: email}, "password", reason)
-
-        conn
-        |> put_flash(:error, "This account is deactivated.")
-        |> redirect(to: ~p"/users/log-in")
     end
   end
 
-  defp audit_refusal(conn, who, method, reason) do
+  defp audit_failure(conn, method, details) do
     :telemetry.execute(
       [:you, :audit, :login, :attempt],
       %{},
-      Map.merge(who, %{
-        method: method,
-        result: :failure,
-        reason: reason,
-        request_host_claimed: conn.host
-      })
+      Map.merge(details, %{method: method, result: :failure, request_host_claimed: conn.host})
     )
   end
 
@@ -294,23 +284,17 @@ defmodule YouWeb.UserSessionController do
   end
 
   def totp(conn, _params) do
-    user_id = get_session(conn, :totp_user_id)
-
-    if user_id do
+    with {:ok, _user} <- pending_user(conn, :totp_user_id, "totp") do
       render(
         conn,
         :totp,
         [form: Phoenix.Component.to_form(%{}, as: "totp")] ++ YouWeb.AppBranding.assigns(conn)
       )
-    else
-      conn
-      |> put_flash(:error, "Session expired, please log in again.")
-      |> redirect(to: ~p"/users/log-in")
     end
   end
 
   def verify_totp(conn, %{"totp" => %{"code" => code}}) do
-    if user = pending_user(conn, :totp_user_id, "totp") do
+    with {:ok, user} <- pending_user(conn, :totp_user_id, "totp") do
       if Accounts.verify_totp(user, code) do
         audit_totp(conn, user, :success)
 
@@ -330,10 +314,6 @@ defmodule YouWeb.UserSessionController do
           ] ++ YouWeb.AppBranding.assigns(conn)
         )
       end
-    else
-      conn
-      |> put_flash(:error, "Session expired, please log in again.")
-      |> redirect(to: ~p"/users/log-in")
     end
   end
 
@@ -342,24 +322,18 @@ defmodule YouWeb.UserSessionController do
   access to their authenticator app.
   """
   def recovery_code(conn, _params) do
-    user_id = get_session(conn, :totp_user_id)
-
-    if user_id do
+    with {:ok, _user} <- pending_user(conn, :totp_user_id, "recovery_code") do
       render(
         conn,
         :recovery_code,
         [form: Phoenix.Component.to_form(%{}, as: "recovery")] ++
           YouWeb.AppBranding.assigns(conn)
       )
-    else
-      conn
-      |> put_flash(:error, "Session expired, please log in again.")
-      |> redirect(to: ~p"/users/log-in")
     end
   end
 
   def verify_recovery_code(conn, %{"recovery" => %{"code" => code}}) do
-    if user = pending_user(conn, :totp_user_id, "recovery_code") do
+    with {:ok, user} <- pending_user(conn, :totp_user_id, "recovery_code") do
       case Accounts.verify_recovery_code(user, code) do
         {:ok, user} ->
           :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
@@ -376,13 +350,7 @@ defmodule YouWeb.UserSessionController do
           |> YouWeb.OAuthFlow.complete_login(user)
 
         {:error, :invalid_code} ->
-          :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
-            user_id: user.id,
-            email: user.email,
-            method: "recovery_code",
-            result: :failure,
-            request_host_claimed: conn.host
-          })
+          audit_failure(conn, "recovery_code", %{user_id: user.id, email: user.email})
 
           render(
             conn,
@@ -393,10 +361,6 @@ defmodule YouWeb.UserSessionController do
             ] ++ YouWeb.AppBranding.assigns(conn)
           )
       end
-    else
-      conn
-      |> put_flash(:error, "Session expired, please log in again.")
-      |> redirect(to: ~p"/users/log-in")
     end
   end
 
@@ -417,22 +381,18 @@ defmodule YouWeb.UserSessionController do
   # ── Email 2FA (second factor: a code emailed after password login) ──
 
   def email_2fa(conn, _params) do
-    if get_session(conn, :email_2fa_user_id) do
+    with {:ok, _user} <- pending_user(conn, :email_2fa_user_id, "email_2fa") do
       render(
         conn,
         :email_2fa,
         [form: Phoenix.Component.to_form(%{}, as: "email_2fa")] ++
           YouWeb.AppBranding.assigns(conn)
       )
-    else
-      conn
-      |> put_flash(:error, "Session expired, please log in again.")
-      |> redirect(to: ~p"/users/log-in")
     end
   end
 
   def verify_email_2fa(conn, %{"email_2fa" => %{"code" => code}}) do
-    if user = pending_user(conn, :email_2fa_user_id, "email_2fa") do
+    with {:ok, user} <- pending_user(conn, :email_2fa_user_id, "email_2fa") do
       case Accounts.verify_email_2fa_code(user, code) do
         :ok ->
           conn
@@ -450,42 +410,46 @@ defmodule YouWeb.UserSessionController do
             ] ++ YouWeb.AppBranding.assigns(conn)
           )
       end
-    else
-      conn
-      |> put_flash(:error, "Session expired, please log in again.")
-      |> redirect(to: ~p"/users/log-in")
     end
   end
 
   def resend_email_2fa(conn, _params) do
-    case pending_user(conn, :email_2fa_user_id, "email_2fa") do
-      nil ->
-        redirect(conn, to: ~p"/users/log-in")
+    with {:ok, user} <- pending_user(conn, :email_2fa_user_id, "email_2fa") do
+      Accounts.send_email_2fa_code(user)
 
-      user ->
-        Accounts.send_email_2fa_code(user)
-
-        conn
-        |> put_flash(:info, "A new code has been sent to your email.")
-        |> redirect(to: ~p"/users/log-in/email-2fa")
+      conn
+      |> put_flash(:info, "A new code has been sent to your email.")
+      |> redirect(to: ~p"/users/log-in/email-2fa")
     end
   end
 
-  # The user who passed the first factor in this session and can still log in.
+  # `{:ok, user}` for the user who passed the first factor in this session and
+  # can still log in. Else the step ends: the conn that goes to the log in page.
   defp pending_user(conn, key, method) do
-    with user_id when not is_nil(user_id) <- get_session(conn, key),
-         user = Accounts.get_user!(user_id),
-         {:ok, user} <- Accounts.allow_log_in(user) do
-      user
-    else
-      nil ->
-        nil
-
-      {:error, reason} ->
-        audit_refusal(conn, %{user_id: get_session(conn, key)}, method, reason)
-        nil
+    case get_session(conn, key) do
+      nil -> end_step(conn)
+      user_id -> user_id |> Accounts.get_user!() |> check_pending_user(conn, key, method)
     end
   end
+
+  defp check_pending_user(user, conn, key, method) do
+    with {:error, reason} <- Accounts.allow_log_in(user) do
+      audit_step_refusal(conn, user, method, reason)
+      conn |> delete_session(key) |> end_step()
+    end
+  end
+
+  defp end_step(conn) do
+    conn
+    |> put_flash(:error, "Session expired, please log in again.")
+    |> redirect(to: ~p"/users/log-in")
+  end
+
+  defp audit_step_refusal(conn, user, "totp", reason),
+    do: audit_totp(conn, user, :failure, %{reason: reason})
+
+  defp audit_step_refusal(conn, user, method, reason),
+    do: audit_failure(conn, method, %{user_id: user.id, email: user.email, reason: reason})
 
   # The second factor gets its own audit event so a login and the TOTP step
   # that gated it stay distinguishable in the log.
@@ -498,14 +462,18 @@ defmodule YouWeb.UserSessionController do
   # headless, guest and registration paths in `You.IAM.Server` carry no
   # `request_host_claimed` at all: those calls arrive over Erlang
   # distribution, not HTTP, so there is no Host header to record.
-  defp audit_totp(conn, user, result) do
-    :telemetry.execute([:you, :audit, :login, :totp], %{}, %{
-      user_id: user.id,
-      email: user.email,
-      method: "totp",
-      result: result,
-      request_host_claimed: conn.host
-    })
+  defp audit_totp(conn, user, result, details \\ %{}) do
+    :telemetry.execute(
+      [:you, :audit, :login, :totp],
+      %{},
+      Map.merge(details, %{
+        user_id: user.id,
+        email: user.email,
+        method: "totp",
+        result: result,
+        request_host_claimed: conn.host
+      })
+    )
   end
 
   # OAuth-completion helpers shared with the federated/social login path.
