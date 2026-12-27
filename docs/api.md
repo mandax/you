@@ -384,6 +384,25 @@ no `--password` flag: a password on a command line lands in shell history, in
 `ps` output, and in CI logs. For CI, mount a secret and point
 `YOU_BUNDLE_PASSWORD_FILE` at it.
 
+## SCIM and the `active` attribute
+
+`PUT`, `PATCH` and `POST` on `/scim/v2/Users` accept `active` at the top level
+of the body. A `PATCH` body with `Operations` has no effect.
+
+| Request | Result |
+|---------|--------|
+| `active: false` | The user cannot log in and gets no token. The sessions, codes and refresh tokens end. The password, passkeys, provider links and roles stay |
+| `active: true` | The user can log in again, and the email is confirmed |
+| no `active` | No change. A new user is active |
+
+- `active` in an answer is also `false` for a user who did not confirm the email
+  yet. That user can still log in.
+- `active: false` for the last admin who can log in is a `409`.
+- An access token that an app has stays valid until it expires where only its
+  signature is checked. `You.SDK.verify_token/2` refuses it immediately.
+- The state has its own field, `users.deactivated_at`. After the upgrade that
+  adds it, send `active: false` again for each deactivated user, to fill it.
+
 ## Which API should I use?
 
 Use the **management API** (this document) when you operate You itself:

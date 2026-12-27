@@ -238,6 +238,7 @@ POST /api/auth/login
 | `:invalid_client` | `401` | `{"error": "invalid_client"}` |
 | `:not_first_party` | `403` | `{"error": "unauthorized_client", "error_description": "This client may not use the headless password grant."}` |
 | `:invalid_credentials` | `401` | `{"error": "invalid_credentials"}` |
+| `:user_deactivated` | `403` | `{"error": "account_deactivated", "error_description": "This account is deactivated."}` |
 | `:mfa_required` | `401` | `{"error": "mfa_required", "error_description": "A TOTP code is required."}` |
 | `:invalid_mfa` | `401` | `{"error": "invalid_mfa", "error_description": "The TOTP code is invalid."}` |
 
