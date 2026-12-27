@@ -673,6 +673,13 @@ defmodule You.AdminTest do
 
       assert [%{user: found}] = Admin.list_users_with_stats(%{status: "unconfirmed"})
       assert found.id == unconfirmed.id
+
+      {:ok, deactivated} = AccountsFixtures.user_fixture() |> You.Accounts.deactivate_user()
+
+      assert [%{user: found}] = Admin.list_users_with_stats(%{status: "deactivated"})
+      assert found.id == deactivated.id
+      assert Admin.count_users_matching(%{status: "confirmed"}) == 1
+      assert Admin.count_users_matching(%{status: "unconfirmed"}) == 1
     end
 
     test "app and role filters compose to an explicit assignment" do

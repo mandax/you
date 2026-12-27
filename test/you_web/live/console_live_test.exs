@@ -697,6 +697,15 @@ defmodule YouWeb.ConsoleLiveTest do
         render_click(lv, "filter_users", %{"filter_key" => "status", "value" => "unconfirmed"})
 
       refute html =~ "findme@example.com"
+
+      You.Repo.get_by!(You.Accounts.User, email: "findme@example.com")
+      |> You.Accounts.deactivate_user()
+
+      html =
+        render_click(lv, "filter_users", %{"filter_key" => "status", "value" => "deactivated"})
+
+      assert html =~ "findme@example.com"
+      assert html =~ ~r/>\s*off\s*</
     end
 
     test "app and role filters compose", %{conn: conn, admin: admin} do

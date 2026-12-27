@@ -1375,7 +1375,8 @@ defmodule YouWeb.ConsoleLive do
             options={[
               %{value: "", label: "all status"},
               %{value: "confirmed", label: "confirmed"},
-              %{value: "unconfirmed", label: "unconfirmed"}
+              %{value: "unconfirmed", label: "unconfirmed"},
+              %{value: "deactivated", label: "deactivated"}
             ]}
             on_change="filter_users"
             params={%{"filter_key" => "status"}}
@@ -1436,7 +1437,7 @@ defmodule YouWeb.ConsoleLive do
             {row.user.email}
           </td>
           <td phx-click="edit_user" phx-value-id={row.user.id} class="cursor-pointer px-3 py-2">
-            <.status_badge status={if row.user.confirmed_at, do: "running", else: "idle"} />
+            <.status_badge status={user_status(row.user)} />
           </td>
           <td
             phx-click="edit_user"
@@ -1578,6 +1579,10 @@ defmodule YouWeb.ConsoleLive do
     </div>
     """
   end
+
+  defp user_status(%{deactivated_at: %DateTime{}}), do: "deactivated"
+  defp user_status(%{confirmed_at: %DateTime{}}), do: "running"
+  defp user_status(_user), do: "idle"
 
   # Per-app roles for one user, condensed into a single cell.
   #
