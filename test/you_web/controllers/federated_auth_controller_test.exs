@@ -636,7 +636,7 @@ defmodule YouWeb.FederatedAuthControllerTest do
     } do
       user = You.AccountsFixtures.user_fixture()
       github_mock!(user.email)
-      {:ok, user} = You.Accounts.deactivate_user(user)
+      user = You.AccountsFixtures.deactivate_user(user)
 
       metadata =
         attach_and_await_audit(fn ->
@@ -652,12 +652,12 @@ defmodule YouWeb.FederatedAuthControllerTest do
       assert %{result: :failure, reason: :user_deactivated} = metadata
       refute Repo.get_by(You.Accounts.FederatedIdentity, user_id: user.id)
 
-      {:ok, user} = You.Accounts.reactivate_user(user)
+      user = You.AccountsFixtures.reactivate_user(user)
       assert build_conn() |> log_in_with_github() |> get_session(:user_token)
       assert Repo.get_by(You.Accounts.FederatedIdentity, user_id: user.id)
 
       # The same refusal through the link that exists now.
-      {:ok, _user} = You.Accounts.deactivate_user(user)
+      You.AccountsFixtures.deactivate_user(user)
       refute build_conn() |> log_in_with_github() |> get_session(:user_token)
     end
   end

@@ -315,7 +315,7 @@ defmodule You.Accounts.UserToken do
 
   # Each lookup that gives a user for a token passes here. Thus a token of a
   # deactivated user is not valid, also one that a request in flight stored
-  # after `You.Accounts.deactivate_user/1` deleted the others.
+  # after the deactivation deleted the others.
   defp with_active_user(token, context) do
     from token in by_token_and_context_query(token, context),
       join: user in assoc(token, :user),

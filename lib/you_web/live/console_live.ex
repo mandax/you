@@ -369,6 +369,7 @@ defmodule YouWeb.ConsoleLive do
   def handle_event("anonymize_user", %{"id" => id}, socket) do
     user = Admin.get_user!(id)
     {:ok, _} = Accounts.anonymize_user(user)
+    YouWeb.UserAuth.disconnect_live_sockets(user)
     audit_admin(socket, "anonymize_user", user.email)
 
     {:noreply,
@@ -541,6 +542,7 @@ defmodule YouWeb.ConsoleLive do
 
         role == "user" and user.is_admin ->
           Admin.demote_admin(user)
+          YouWeb.UserAuth.disconnect_live_sockets(user)
           audit_admin(socket, "demote_admin", user.email)
           load_users_page(socket)
 

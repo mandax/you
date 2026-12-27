@@ -73,6 +73,7 @@ defmodule YouWeb.API.V1.UsersController do
       user ->
         # LGPD: anonymize, never hard-delete.
         {:ok, user} = Accounts.anonymize_user(user)
+        YouWeb.UserAuth.disconnect_live_sockets(user)
         json(conn, %{data: JSON.user_json(user)})
     end
   end

@@ -88,11 +88,32 @@ defmodule YouWeb.UserAuth do
     with {token, conn} <- ensure_user_token(conn),
          {user, token_inserted_at} <- Accounts.get_user_by_session_token(token) do
       conn
+      |> put_live_socket_id(user)
       |> assign(:current_scope, Scope.for_user(user))
       |> maybe_reissue_user_session_token(user, token_inserted_at)
     else
       nil -> assign(conn, :current_scope, Scope.for_user(nil))
     end
+  end
+
+  # The LiveView socket of the page gets this id. It is set here, and not only at
+  # the log in, so a session from before the key gets it at its next request.
+  defp put_live_socket_id(conn, user) do
+    id = live_socket_id(user)
+
+    if get_session(conn, :live_socket_id) == id,
+      do: conn,
+      else: put_session(conn, :live_socket_id, id)
+  end
+
+  defp live_socket_id(user), do: "users_socket:#{user.id}"
+
+  @doc """
+  Disconnects each open LiveView socket of the user. The browser connects
+  again, and the on_mount hooks then check the session.
+  """
+  def disconnect_live_sockets(user) do
+    YouWeb.Endpoint.broadcast(live_socket_id(user), "disconnect", %{})
   end
 
   defp ensure_user_token(conn) do

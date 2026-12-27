@@ -699,7 +699,7 @@ defmodule YouWeb.ConsoleLiveTest do
       refute html =~ "findme@example.com"
 
       You.Repo.get_by!(You.Accounts.User, email: "findme@example.com")
-      |> You.Accounts.deactivate_user()
+      |> You.AccountsFixtures.deactivate_user()
 
       html =
         render_click(lv, "filter_users", %{"filter_key" => "status", "value" => "deactivated"})

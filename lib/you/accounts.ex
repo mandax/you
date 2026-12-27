@@ -1070,49 +1070,44 @@ defmodule You.Accounts do
   end
 
   @doc """
-  Applies an update of an upstream directory in one transaction: `:email`, and
-  `:active` (`deactivate_user/1`, `reactivate_user/1`). Without a key, that part
-  does not change.
+  Creates the user of an upstream directory, with no password. The directory
+  vouches for the email, so the user is confirmed. With `active: false` the user
+  is deactivated.
 
-  Returns `{:ok, user}`, `{:error, changeset}` for the email, or
-  `{:error, :last_admin}`. An error changes nothing.
+  Returns `{:ok, user}` or `{:error, changeset}`.
   """
-  def update_provisioned_user(%User{id: id}, attrs) do
-    result =
-      Repo.transact(fn ->
-        with {:ok, user} <- id |> get_user!() |> change_provisioned_email(attrs),
-             do: set_active(user, attrs[:active])
-      end)
+  def create_provisioned_user(%{email: email} = attrs) do
+    state = if attrs[:active] == false, do: :deactivated_at, else: :confirmed_at
 
-    # After the commit: each open LiveView of the user leaves for good.
-    with {:ok, %User{deactivated_at: %DateTime{}} = user} <- result do
-      Phoenix.PubSub.broadcast(You.PubSub, deactivation_topic(user), :user_deactivated)
-    end
-
-    result
+    %User{}
+    |> User.email_changeset(%{email: email})
+    |> Ecto.Changeset.put_change(state, DateTime.utc_now(:second))
+    |> Repo.insert()
   end
 
   @doc """
-  Deactivates a user until `reactivate_user/1`: no log in, no session and no
-  token. The password, the passkeys and the identity provider links stay.
+  Applies an update of an upstream directory in one transaction: `:email` and
+  `:active`. Without a key, that part does not change.
 
-  It deletes the tokens and the approved device requests, and closes the open
-  LiveViews of the user (`deactivation_topic/1`). It also clears
-  `confirmed_at`, as SCIM always did.
+  `active: false` deactivates the user: no log in, no session and no token. It
+  deletes the tokens and the approved device requests. The password, the passkeys
+  and the identity provider links stay. It also clears `confirmed_at`, as SCIM
+  always did. The caller then closes the open pages of the user
+  (`YouWeb.UserAuth.disconnect_live_sockets/1`).
 
-  Returns `{:ok, user}`, or `{:error, :last_admin}` when no other admin can log
-  in: then nobody could open the console.
+  `active: true` gives access back. It also confirms the user, because the
+  directory vouches for the email.
+
+  Returns `{:ok, user}`, `{:error, changeset}` for the email, or
+  `{:error, :last_admin}` when no other admin can log in: then nobody could open
+  the console. An error changes nothing.
   """
-  def deactivate_user(%User{} = user), do: update_provisioned_user(user, %{active: false})
-
-  @doc """
-  Gives access back to a deactivated user. It also confirms the user, because
-  the caller vouches for the email. Returns `{:ok, user}`.
-  """
-  def reactivate_user(%User{} = user), do: update_provisioned_user(user, %{active: true})
-
-  @doc "The `You.PubSub` topic that gets `:user_deactivated` for this user."
-  def deactivation_topic(%User{id: id}), do: "user:#{id}:deactivation"
+  def update_provisioned_user(%User{id: id}, attrs) do
+    Repo.transact(fn ->
+      with {:ok, user} <- id |> get_user!() |> change_provisioned_email(attrs),
+           do: set_active(user, attrs[:active])
+    end)
+  end
 
   defp change_provisioned_email(%User{email: email} = user, %{email: new}) when new != email,
     do: user |> User.email_changeset(%{email: new}) |> Repo.update()

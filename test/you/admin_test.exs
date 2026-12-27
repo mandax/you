@@ -674,7 +674,7 @@ defmodule You.AdminTest do
       assert [%{user: found}] = Admin.list_users_with_stats(%{status: "unconfirmed"})
       assert found.id == unconfirmed.id
 
-      {:ok, deactivated} = AccountsFixtures.user_fixture() |> You.Accounts.deactivate_user()
+      deactivated = AccountsFixtures.user_fixture() |> You.AccountsFixtures.deactivate_user()
 
       assert [%{user: found}] = Admin.list_users_with_stats(%{status: "deactivated"})
       assert found.id == deactivated.id

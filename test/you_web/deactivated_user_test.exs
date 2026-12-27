@@ -34,10 +34,13 @@ defmodule YouWeb.DeactivatedUserTest do
     test_pid = self()
     handler = "deactivated-user-#{System.unique_integer([:positive])}"
 
-    :telemetry.attach(
+    :telemetry.attach_many(
       handler,
-      [:you, :audit, :login, :attempt],
-      fn _event, _measurements, metadata, _config -> send(test_pid, {:audit, metadata}) end,
+      [[:you, :audit, :login, :attempt], [:you, :audit, :login, :totp]],
+      fn event, _measurements, metadata, _config ->
+        send(test_pid, {:audit, metadata})
+        send(test_pid, {List.last(event), metadata})
+      end,
       nil
     )
 
@@ -121,16 +124,22 @@ defmodule YouWeb.DeactivatedUserTest do
       assert get_session(conn, :totp_user_id)
       set_active(user, false)
 
-      for {path, params} <- [
-            {~p"/users/log-in/totp", %{"totp" => %{"code" => code}}},
-            {~p"/users/log-in/totp/recovery", %{"recovery" => %{"code" => recovery}}}
-          ] do
-        conn = post(conn, path, params)
+      for {event, method, path, params} <- [
+            {:totp, "totp", ~p"/users/log-in/totp", %{"totp" => %{"code" => code}}},
+            {:attempt, "recovery_code", ~p"/users/log-in/totp/recovery",
+             %{"recovery" => %{"code" => recovery}}}
+          ],
+          request <- [&get(&1, path), &post(&1, path, params)] do
+        conn = request.(conn)
         assert redirected_to(conn) == ~p"/users/log-in"
         assert error(conn) =~ "Session expired"
         refute get_session(conn, :user_token)
+        refute get_session(conn, :totp_user_id)
 
-        assert_received {:audit, %{result: :failure, reason: :user_deactivated}}
+        assert_received {^event,
+                         %{method: ^method, result: :failure, reason: :user_deactivated} = audit}
+
+        assert %{user_id: _, email: _, request_host_claimed: _} = audit
       end
     end
 
@@ -143,8 +152,15 @@ defmodule YouWeb.DeactivatedUserTest do
       set_active(user, false)
       flush_emails()
 
-      resent = post(conn, ~p"/users/log-in/email-2fa/resend")
-      assert redirected_to(resent) == ~p"/users/log-in"
+      for request <- [
+            &get(&1, ~p"/users/log-in/email-2fa"),
+            &post(&1, ~p"/users/log-in/email-2fa/resend")
+          ] do
+        refused = request.(conn)
+        assert redirected_to(refused) == ~p"/users/log-in"
+        refute get_session(refused, :email_2fa_user_id)
+      end
+
       refute_email()
 
       conn = post(conn, ~p"/users/log-in/email-2fa", %{"email_2fa" => %{"code" => code}})
@@ -222,13 +238,20 @@ defmodule YouWeb.DeactivatedUserTest do
       end
     end
 
-    test "an open console page closes", %{conn: conn, user: user} do
+    test "an open console closes and cannot mount again", %{conn: conn, user: user} do
       {:ok, _other} = user_fixture() |> You.Admin.promote_admin()
       {:ok, admin} = You.Admin.promote_admin(user)
-      {:ok, view, _html} = conn |> log_in_user(admin) |> live(~p"/console/features")
+      page = conn |> log_in_user(admin) |> get(~p"/console/features")
+      assert {:ok, _view, _html} = live(page)
+
+      # The endpoint closes the sockets with this id at a "disconnect".
+      id = get_session(page, :live_socket_id)
+      assert is_binary(id)
+      :ok = YouWeb.Endpoint.subscribe(id)
 
       set_active(user, false)
-      assert_redirect(view, ~p"/users/log-in")
+      assert_receive %Phoenix.Socket.Broadcast{topic: ^id, event: "disconnect"}
+      assert {:error, {:redirect, %{to: "/users/log-in"}}} = live(page)
     end
   end
 
@@ -354,7 +377,7 @@ defmodule YouWeb.DeactivatedUserTest do
         password: valid_user_password()
       }
 
-      assert %{"error" => "account_deactivated"} =
+      assert %{"error" => "user_deactivated"} =
                conn |> post(~p"/api/auth/login", params) |> json_response(403)
 
       assert_received {:audit, %{result: :failure, reason: :user_deactivated}}
@@ -491,7 +514,8 @@ defmodule YouWeb.DeactivatedUserTest do
       {:ok, erased} = user_fixture() |> You.Admin.promote_admin()
       {:ok, _erased} = Accounts.anonymize_user(erased)
       session = Accounts.generate_user_session_token(admin)
-      :ok = Phoenix.PubSub.subscribe(You.PubSub, Accounts.deactivation_topic(admin))
+      page = build_conn() |> init_test_session(user_token: session) |> get(~p"/users/settings")
+      :ok = page |> get_session(:live_socket_id) |> YouWeb.Endpoint.subscribe()
 
       set_active(other, false)
 
@@ -505,7 +529,7 @@ defmodule YouWeb.DeactivatedUserTest do
       assert detail =~ "last admin"
       assert Accounts.get_user_by_session_token(session)
       assert Repo.get!(User, admin.id).email == admin.email
-      refute_received :user_deactivated
+      refute_received %Phoenix.Socket.Broadcast{event: "disconnect"}
     end
   end
 end

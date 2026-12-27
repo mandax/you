@@ -182,7 +182,7 @@ defmodule You.Admin do
 
   @doc "Whether at least one admin can log in."
   def active_admin? do
-    from(u in User, where: u.is_admin and is_nil(u.deactivated_at))
+    from(u in User, where: u.is_admin)
     |> Repo.all()
     |> Enum.any?(&is_nil(User.block_reason(&1)))
   end

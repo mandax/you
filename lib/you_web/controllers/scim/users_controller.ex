@@ -7,6 +7,7 @@ defmodule YouWeb.SCIM.UsersController do
   alias You.Accounts.User
   alias You.Repo
   alias You.SCIM.UserMapper
+  alias YouWeb.UserAuth
 
   @scim_error_schema "urn:ietf:params:scim:api:messages:2.0:Error"
   @scim_list_schema "urn:ietf:params:scim:schemas:core:2.0:ListResponse"
@@ -88,36 +89,19 @@ defmodule YouWeb.SCIM.UsersController do
   Location header.
   """
   def create(conn, params) do
-    case UserMapper.from_scim(params) do
-      {:ok, %{email: email} = attrs} -> insert_user(conn, email, attrs[:active])
+    with {:ok, %{email: _email} = attrs} <- UserMapper.from_scim(params),
+         {:ok, user} <- Accounts.create_provisioned_user(attrs) do
+      :telemetry.execute([:you, :audit, :scim, :user, :create], %{}, %{
+        user_id: user.id,
+        email: user.email
+      })
+
+      create_response(conn, user)
+    else
       {:ok, _attrs} -> scim_error(conn, 400, "userName is required")
-      {:error, reason} -> update_error(conn, reason)
+      {:error, reason} -> error_response(conn, reason)
     end
   end
-
-  defp insert_user(conn, email, active) do
-    %User{}
-    |> User.email_changeset(%{email: email})
-    |> Ecto.Changeset.put_change(initial_state(active), DateTime.utc_now(:second))
-    |> Repo.insert()
-    |> case do
-      {:error, changeset} ->
-        # Provisioning systems re-POST users they have already sent, and
-        # SCIM says that is a 409, not a failure of the endpoint.
-        update_error(conn, changeset)
-
-      {:ok, user} ->
-        :telemetry.execute([:you, :audit, :scim, :user, :create], %{}, %{
-          user_id: user.id,
-          email: user.email
-        })
-
-        create_response(conn, user)
-    end
-  end
-
-  defp initial_state(false), do: :deactivated_at
-  defp initial_state(_active), do: :confirmed_at
 
   defp create_response(conn, user) do
     conn
@@ -158,6 +142,7 @@ defmodule YouWeb.SCIM.UsersController do
     with {:ok, id} <- parse_id(id),
          %User{} = user <- Repo.get(User, id) do
       Accounts.anonymize_user(user)
+      UserAuth.disconnect_live_sockets(user)
 
       :telemetry.execute([:you, :audit, :scim, :user, :delete], %{}, %{
         user_id: user.id
@@ -188,18 +173,19 @@ defmodule YouWeb.SCIM.UsersController do
   defp apply_update(conn, user, mapped) do
     with {:ok, attrs} <- mapped,
          {:ok, user} <- Accounts.update_provisioned_user(user, attrs) do
+      if attrs[:active] == false, do: UserAuth.disconnect_live_sockets(user)
       json(conn, UserMapper.to_scim(user))
     else
-      {:error, reason} -> update_error(conn, reason)
+      {:error, reason} -> error_response(conn, reason)
     end
   end
 
-  defp update_error(conn, {scim_type, detail}), do: scim_error(conn, 400, detail, scim_type)
+  defp error_response(conn, {scim_type, detail}), do: scim_error(conn, 400, detail, scim_type)
 
-  defp update_error(conn, :last_admin),
+  defp error_response(conn, :last_admin),
     do: scim_error(conn, 409, "The last admin who can log in cannot be deactivated")
 
-  defp update_error(conn, %Ecto.Changeset{} = changeset),
+  defp error_response(conn, %Ecto.Changeset{} = changeset),
     do: scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
 
   defp list_response(conn, users, total, start_index) do
@@ -214,7 +200,8 @@ defmodule YouWeb.SCIM.UsersController do
     })
   end
 
-  # A taken userName is a conflict; anything else the changeset rejects is a
+  # Provisioning systems re-POST users they have already sent, and SCIM says that
+  # is a 409, not a failure of the endpoint. A taken userName is a conflict; anything else the changeset rejects is a
   # bad request.
   defp conflict_status(changeset) do
     if Keyword.has_key?(changeset.errors, :email), do: 409, else: 400

@@ -144,6 +144,16 @@ defmodule YouWeb.UserAuthTest do
       assert get_session(conn, :user_token) == user_token
     end
 
+    test "gives a session with no live_socket_id its id", %{conn: conn, user: user} do
+      token = Accounts.generate_user_session_token(user)
+      conn = conn |> put_session(:user_token, token) |> UserAuth.fetch_current_scope_for_user([])
+      id = get_session(conn, :live_socket_id)
+      YouWeb.Endpoint.subscribe(id)
+
+      UserAuth.disconnect_live_sockets(user)
+      assert_receive %Phoenix.Socket.Broadcast{topic: ^id, event: "disconnect"}
+    end
+
     test "authenticates user from cookies", %{conn: conn, user: user} do
       logged_in_conn =
         conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
