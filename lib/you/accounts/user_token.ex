@@ -93,8 +93,7 @@ defmodule You.Accounts.UserToken do
     threshold = DateTime.add(DateTime.utc_now(), -expiry_hours * 60 * 60, :second)
 
     query =
-      from token in by_token_and_context_query(token, "session"),
-        join: user in assoc(token, :user),
+      from [token, user] in with_active_user(token, "session"),
         where: token.inserted_at > ^threshold,
         select: {%{user | authenticated_at: token.authenticated_at}, token.inserted_at}
 
@@ -161,8 +160,7 @@ defmodule You.Accounts.UserToken do
         hashed_token = :crypto.hash(@hash_algorithm, decoded_token)
 
         query =
-          from token in by_token_and_context_query(hashed_token, context),
-            join: user in assoc(token, :user),
+          from [token, user] in with_active_user(hashed_token, context),
             where: token.inserted_at > ^threshold,
             where: token.sent_to == user.email,
             select: {user, token}
@@ -259,8 +257,7 @@ defmodule You.Accounts.UserToken do
         threshold = DateTime.add(DateTime.utc_now(), -expiry_days * 86_400, :second)
 
         query =
-          from token in by_token_and_context_query(hashed_token, "refresh"),
-            join: user in assoc(token, :user),
+          from [token, user] in with_active_user(hashed_token, "refresh"),
             left_join: app in assoc(token, :app),
             where: token.inserted_at > ^threshold,
             preload: [app: app],
@@ -303,8 +300,7 @@ defmodule You.Accounts.UserToken do
         hashed_token = :crypto.hash(@hash_algorithm, decoded_token)
 
         query =
-          from token in by_token_and_context_query(hashed_token, "oauth_code"),
-            join: user in assoc(token, :user),
+          from [token, user] in with_active_user(hashed_token, "oauth_code"),
             left_join: app in assoc(token, :app),
             where: token.inserted_at > ^threshold,
             preload: [app: app],
@@ -315,6 +311,15 @@ defmodule You.Accounts.UserToken do
       :error ->
         :error
     end
+  end
+
+  # Each lookup that gives a user for a token passes here. Thus a token of a
+  # deactivated user is not valid, also one that a request in flight stored
+  # after `You.Accounts.deactivate_user/1` deleted the others.
+  defp with_active_user(token, context) do
+    from token in by_token_and_context_query(token, context),
+      join: user in assoc(token, :user),
+      where: is_nil(user.deactivated_at)
   end
 
   defp by_token_and_context_query(token, context) do

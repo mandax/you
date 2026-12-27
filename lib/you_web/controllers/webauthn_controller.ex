@@ -235,7 +235,8 @@ defmodule YouWeb.WebAuthnController do
            guard_wax(fn ->
              Wax.authenticate(raw_id, auth_data_bin, sig, cdj, challenge, [{raw_id, cose_key}])
            end),
-         :ok <- Accounts.update_passkey_sign_count(passkey, auth_data.sign_count) do
+         :ok <- Accounts.update_passkey_sign_count(passkey, auth_data.sign_count),
+         {:ok, user} <- Accounts.allow_log_in(user) do
       audit_login(conn, Map.put(who, :result, :success))
       complete_login(conn, user, auth_data)
     else
@@ -249,6 +250,10 @@ defmodule YouWeb.WebAuthnController do
   end
 
   defp login_error(conn, :no_challenge), do: no_challenge(conn)
+
+  defp login_error(conn, :user_deactivated) do
+    conn |> put_status(401) |> json(%{error: "This account is deactivated."})
+  end
 
   defp login_error(conn, reason) do
     conn

@@ -4,6 +4,7 @@ defmodule YouWeb.UserAuth do
   import Plug.Conn
   import Phoenix.Controller
 
+  alias Phoenix.LiveView
   alias You.Accounts
   alias You.Accounts.Scope
 
@@ -284,14 +285,31 @@ defmodule YouWeb.UserAuth do
 
   @doc """
   Used as an on_mount hook for LiveViews to fetch the current scope from the session.
+
+  A LiveView checks the session only when it mounts, so an open one goes to the
+  log in page when You deactivates its user.
   """
   def on_mount(:default, _params, session, socket) do
     with token when is_binary(token) <- session["user_token"],
          {user, _inserted_at} <- Accounts.get_user_by_session_token(token) do
-      {:cont, Phoenix.Component.assign(socket, :current_scope, Scope.for_user(user))}
+      {:cont,
+       socket
+       |> Phoenix.Component.assign(:current_scope, Scope.for_user(user))
+       |> leave_on_deactivation(user)}
     else
       _ ->
         {:cont, Phoenix.Component.assign(socket, :current_scope, Scope.for_user(nil))}
     end
+  end
+
+  defp leave_on_deactivation(socket, user) do
+    if LiveView.connected?(socket) do
+      :ok = Phoenix.PubSub.subscribe(You.PubSub, Accounts.deactivation_topic(user))
+    end
+
+    LiveView.attach_hook(socket, :deactivation, :handle_info, fn
+      :user_deactivated, socket -> {:halt, LiveView.redirect(socket, to: ~p"/users/log-in")}
+      _message, socket -> {:cont, socket}
+    end)
   end
 end

@@ -497,6 +497,27 @@ defmodule YouWeb.WebAuthnControllerTest do
       assert_receive {[:login, :attempt], %{result: :failure, reason: :user_anonymized}}
     end
 
+    test "a log in to a deactivated account", %{user: user, anonymous: anonymous} do
+      {credential_id, private_key} = add_passkey(user)
+      {_public_key, other_key} = :crypto.generate_key(:ecdh, :secp256r1)
+      {:ok, user} = You.Accounts.deactivate_user(user)
+
+      # A wrong signature gets the usual answer, so it shows nothing.
+      conn = log_in_with_passkey(anonymous, credential_id, other_key)
+      assert %{"error" => "Authentication failed"} = json_response(conn, 401)
+      assert_receive {[:login, :attempt], %{result: :failure, reason: :verification_failed}}
+
+      conn = log_in_with_passkey(anonymous, credential_id, private_key)
+      assert json_response(conn, 401) == %{"error" => "This account is deactivated."}
+      refute get_session(conn, :user_token)
+      assert_receive {[:login, :attempt], %{result: :failure, reason: :user_deactivated}}
+
+      {:ok, _user} = You.Accounts.reactivate_user(user)
+      conn = log_in_with_passkey(anonymous, credential_id, private_key, @user_verified, 2)
+      assert json_response(conn, 200)
+      assert get_session(conn, :user_token)
+    end
+
     test "a log in without a challenge", %{anonymous: anonymous} do
       conn = post(anonymous, ~p"/users/log-in/passkey/finish", "{}")
 

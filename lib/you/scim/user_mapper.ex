@@ -10,6 +10,9 @@ defmodule You.SCIM.UserMapper do
 
   @doc """
   Converts a `%User{}` into a SCIM User resource map ready for JSON encoding.
+
+  `active` is false for a deactivated user, and also for a user who did not
+  confirm the email yet. Only the first cannot log in.
   """
   def to_scim(%User{} = user) do
     %{
@@ -19,7 +22,7 @@ defmodule You.SCIM.UserMapper do
       "emails" => [
         %{"value" => user.email, "primary" => true}
       ],
-      "active" => user.confirmed_at != nil,
+      "active" => user.confirmed_at != nil and user.deactivated_at == nil,
       "meta" => %{
         "resourceType" => "User",
         "created" => user.inserted_at,
@@ -35,7 +38,7 @@ defmodule You.SCIM.UserMapper do
   `User.email_changeset/2` plus the `active` flag.
 
   Only the fields we support are extracted: `userName` → `:email`,
-  `active` → `:active` (boolean, stored as `confirmed_at` by the controller).
+  `active` → `:active` (boolean, applied by the controller).
   """
   def from_scim(params) when is_map(params) do
     attrs = %{}

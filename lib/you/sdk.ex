@@ -72,7 +72,7 @@ defmodule You.SDK do
 
   Returns `{:ok, %{user_id, email, jwt, refresh_token}}` or `{:error, reason}`
   (`:invalid_client` | `:not_first_party` | `:invalid_credentials` |
-  `:mfa_required` | `:invalid_mfa` | `:unreachable` | `:server_error`).
+  `:user_deactivated` | `:mfa_required` | `:invalid_mfa` | `:unreachable` | `:server_error`).
   """
   def password_login(client_id, client_secret, creds, opts \\ []) do
     call({:password_login, client_id, client_secret, creds}, opts)

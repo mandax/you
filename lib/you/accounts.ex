@@ -57,6 +57,34 @@ defmodule You.Accounts do
   end
 
   @doc """
+  Checks an email and a password for a log in.
+
+  Returns `{:ok, user}`, `{:error, :invalid_credentials}`, or the refusal of
+  `allow_log_in/1`. Only a correct password shows that refusal.
+  """
+  def authenticate_by_password(email, password) do
+    case get_user_by_email_and_password(email, password) do
+      nil -> {:error, :invalid_credentials}
+      user -> allow_log_in(user)
+    end
+  end
+
+  @doc """
+  Whether the account can log in: `{:ok, user}`, `{:error, :user_deactivated}`
+  or `{:error, :user_anonymized}`.
+
+  Each log in calls it after its first factor, to give the correct answer and
+  the audit line. The lookups of `You.Accounts.UserToken` enforce the
+  deactivation for each session and token.
+  """
+  def allow_log_in(%User{} = user) do
+    case User.block_reason(user) do
+      nil -> {:ok, user}
+      reason -> {:error, reason}
+    end
+  end
+
+  @doc """
   Gets a single user.
 
   Raises `Ecto.NoResultsError` if the User does not exist.
@@ -552,13 +580,18 @@ defmodule You.Accounts do
   No token of that grant can appear after the revoke. An error from `redeem`
   does not roll back, so a code that failed its check stays used up.
 
-  Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`.
+  Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`. The
+  reason is `:invalid_grant` for a user who cannot log in.
   """
   def redeem_grant(redeem, issue) when is_function(redeem, 0) and is_function(issue, 3) do
     {:ok, result} =
       Repo.transaction(fn ->
-        with {:ok, user, scopes, app_slug} <- redeem.() do
+        with {:ok, user, scopes, app_slug} <- redeem.(),
+             nil <- User.block_reason(user) do
           {:ok, user, scopes, app_slug, issue.(user, scopes, app_slug)}
+        else
+          {:error, reason} -> {:error, reason}
+          _block_reason -> {:error, :invalid_grant}
         end
       end)
 
@@ -1007,6 +1040,60 @@ defmodule You.Accounts do
   end
 
   @doc """
+  Deactivates a user until `reactivate_user/1`: no log in, no session and no
+  token. The password, the passkeys and the identity provider links stay.
+
+  It deletes the tokens and the approved device requests, and closes the open
+  LiveViews of the user (`deactivation_topic/1`). It also clears
+  `confirmed_at`, as SCIM always did.
+
+  Returns `{:ok, user}`, or `{:error, :last_admin}` when no other admin can log
+  in: then nobody could open the console.
+  """
+  def deactivate_user(%User{} = user) do
+    result =
+      Repo.transact(fn ->
+        updated =
+          user
+          |> Ecto.Changeset.change(
+            deactivated_at: user.deactivated_at || DateTime.utc_now(:second),
+            confirmed_at: nil
+          )
+          |> Repo.update!()
+
+        if user.is_admin and not You.Admin.active_admin?() do
+          {:error, :last_admin}
+        else
+          delete_all_user_tokens(user)
+          You.DeviceAuthorizations.delete_approved(user)
+          {:ok, updated}
+        end
+      end)
+
+    with {:ok, _updated} <- result do
+      Phoenix.PubSub.broadcast(You.PubSub, deactivation_topic(user), :user_deactivated)
+    end
+
+    result
+  end
+
+  @doc "The `You.PubSub` topic that gets `:user_deactivated` for this user."
+  def deactivation_topic(%User{id: id}), do: "user:#{id}:deactivation"
+
+  @doc """
+  Gives access back to a deactivated user. It also confirms the user, because
+  the caller vouches for the email. Returns `{:ok, user}`.
+  """
+  def reactivate_user(%User{} = user) do
+    user
+    |> Ecto.Changeset.change(
+      deactivated_at: nil,
+      confirmed_at: user.confirmed_at || DateTime.utc_now(:second)
+    )
+    |> Repo.update()
+  end
+
+  @doc """
   Verifies a TOTP code against the user's stored secret.
 
   Returns `true` or `false`.
@@ -1273,8 +1360,8 @@ defmodule You.Accounts do
   Finds or creates a user by federated identity.
 
   - If a `FederatedIdentity` already exists for the given provider + subject,
-    returns the linked user (idempotent re-login). A link to an
-    anonymized user returns `{:error, :user_anonymized}`.
+    returns the linked user (idempotent re-login). A user who cannot log in
+    gives the refusal of `allow_log_in/1`, here and in the next case.
   - If a user with the given email already exists, links the federated identity
     to that user **only when the IdP asserts the email is verified**. Linking to
     a pre-existing (typically password) account by email alone is an
@@ -1286,7 +1373,8 @@ defmodule You.Accounts do
   Pass `email_verified` from the IdP's `email_verified` claim.
 
   Returns `{:ok, user}`, `{:error, :email_not_verified}`,
-  `{:error, :user_anonymized}`, or `{:error, reason}`.
+  `{:error, :user_anonymized}`, `{:error, :user_deactivated}`, or
+  `{:error, reason}`.
   """
   def find_or_create_user_by_federated_identity(provider, subject, email, email_verified \\ false)
       when is_binary(provider) and is_binary(subject) and is_binary(email) do
@@ -1298,7 +1386,8 @@ defmodule You.Accounts do
         linked_user(fed)
 
       %User{} = existing when email_verified ->
-        link_federated_identity(existing, provider, subject, email)
+        with {:ok, user} <- allow_log_in(existing),
+             do: link_federated_identity(user, provider, subject, email)
 
       %User{} ->
         {:error, :email_not_verified}
@@ -1306,8 +1395,7 @@ defmodule You.Accounts do
   end
 
   defp linked_user(%FederatedIdentity{user_id: user_id}) do
-    user = get_user!(user_id)
-    if User.anonymized?(user), do: {:error, :user_anonymized}, else: {:ok, user}
+    user_id |> get_user!() |> allow_log_in()
   end
 
   defp link_federated_identity(%User{} = user, provider, subject, email) do

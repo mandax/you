@@ -84,7 +84,8 @@ defmodule YouWeb.SCIM.UsersController do
   POST /scim/v2/Users
 
   Creates a user from a SCIM User resource. The user is created as confirmed
-  (no password). Returns 201 with a Location header.
+  (no password), or as deactivated with `active: false`. Returns 201 with a
+  Location header.
   """
   def create(conn, params) do
     attrs = UserMapper.from_scim(params)
@@ -95,8 +96,8 @@ defmodule YouWeb.SCIM.UsersController do
 
       email ->
         %User{}
-        |> User.email_changeset(%{email: email, confirmed_at: DateTime.utc_now(:second)})
-        |> Ecto.Changeset.put_change(:confirmed_at, DateTime.utc_now(:second))
+        |> User.email_changeset(%{email: email})
+        |> Ecto.Changeset.put_change(initial_state(attrs[:active]), DateTime.utc_now(:second))
         |> Repo.insert()
         |> case do
           {:error, changeset} ->
@@ -115,6 +116,9 @@ defmodule YouWeb.SCIM.UsersController do
     end
   end
 
+  defp initial_state(false), do: :deactivated_at
+  defp initial_state(_active), do: :confirmed_at
+
   defp create_response(conn, user) do
     conn
     |> put_status(201)
@@ -126,7 +130,8 @@ defmodule YouWeb.SCIM.UsersController do
   PUT /scim/v2/Users/:id
 
   Replaces a SCIM User resource. Supports updating userName → email
-  and the `active` flag.
+  and the `active` flag. `active: false` for the last admin who can log in is a
+  409.
   """
   def update(conn, params) do
     do_update(conn, params, &UserMapper.from_scim/1)
@@ -187,43 +192,21 @@ defmodule YouWeb.SCIM.UsersController do
           scim_error(conn, conflict_status(changeset), changeset_detail(changeset))
 
         {:ok, user} ->
-          user = apply_active(user, Map.get(attrs, :active))
-          json(conn, UserMapper.to_scim(user))
+          active_response(conn, apply_active(user, Map.get(attrs, :active)))
       end
     else
       _ -> scim_error(conn, 404, "User #{id} not found")
     end
   end
 
-  defp apply_active(user, nil), do: user
+  defp apply_active(user, nil), do: {:ok, user}
+  defp apply_active(user, true), do: Accounts.reactivate_user(user)
+  defp apply_active(user, false), do: Accounts.deactivate_user(user)
 
-  defp apply_active(user, true) do
-    if user.confirmed_at do
-      user
-    else
-      {:ok, updated} =
-        user
-        |> Ecto.Changeset.change(confirmed_at: DateTime.utc_now(:second))
-        |> Repo.update()
+  defp active_response(conn, {:ok, user}), do: json(conn, UserMapper.to_scim(user))
 
-      updated
-    end
-  end
-
-  defp apply_active(user, false) do
-    if user.confirmed_at do
-      Accounts.delete_all_user_tokens(user)
-
-      {:ok, updated} =
-        user
-        |> Ecto.Changeset.change(confirmed_at: nil)
-        |> Repo.update()
-
-      updated
-    else
-      user
-    end
-  end
+  defp active_response(conn, {:error, :last_admin}),
+    do: scim_error(conn, 409, "The last admin who can log in cannot be deactivated")
 
   defp list_response(conn, users, total, start_index) do
     resources = Enum.map(users, &UserMapper.to_scim/1)

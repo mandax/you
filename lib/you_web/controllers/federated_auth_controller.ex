@@ -174,6 +174,7 @@ defmodule YouWeb.FederatedAuthController do
   # -- Helpers
 
   defp failure_message(:user_anonymized), do: "This account was deleted."
+  defp failure_message(:user_deactivated), do: "This account is deactivated."
   defp failure_message(reason), do: "Authentication failed: #{reason}"
 
   # IdPs report the email_verified claim as a boolean or a string.

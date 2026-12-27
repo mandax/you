@@ -184,35 +184,58 @@ defmodule YouWeb.UserSessionController do
   end
 
   defp do_password_login(conn, email, password, user_params) do
-    if user = Accounts.get_user_by_email_and_password(email, password) do
-      :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
-        user_id: user.id,
-        email: user.email,
-        method: "password",
-        result: :success,
-        request_host_claimed: conn.host
-      })
+    case Accounts.authenticate_by_password(email, password) do
+      {:ok, user} ->
+        :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
+          user_id: user.id,
+          email: user.email,
+          method: "password",
+          result: :success,
+          request_host_claimed: conn.host
+        })
 
-      YouWeb.SecondFactor.complete_login(conn, user, "Welcome back!", user_params)
-    else
-      :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
-        email: email,
-        method: "password",
-        result: :failure,
-        request_host_claimed: conn.host
-      })
+        YouWeb.SecondFactor.complete_login(conn, user, "Welcome back!", user_params)
 
-      form = Phoenix.Component.to_form(user_params, as: "user")
+      {:error, :invalid_credentials} ->
+        :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
+          email: email,
+          method: "password",
+          result: :failure,
+          request_host_claimed: conn.host
+        })
 
-      # In order to prevent user enumeration attacks, don't disclose whether the email is disclosed.
-      conn
-      |> put_flash(:error, "Invalid email or password")
-      |> render_login(form)
+        form = Phoenix.Component.to_form(user_params, as: "user")
+
+        # In order to prevent user enumeration attacks, don't disclose whether the email is disclosed.
+        conn
+        |> put_flash(:error, "Invalid email or password")
+        |> render_login(form)
+
+      {:error, reason} ->
+        audit_refusal(conn, %{email: email}, "password", reason)
+
+        conn
+        |> put_flash(:error, "This account is deactivated.")
+        |> redirect(to: ~p"/users/log-in")
     end
   end
 
+  defp audit_refusal(conn, who, method, reason) do
+    :telemetry.execute(
+      [:you, :audit, :login, :attempt],
+      %{},
+      Map.merge(who, %{
+        method: method,
+        result: :failure,
+        reason: reason,
+        request_host_claimed: conn.host
+      })
+    )
+  end
+
   defp do_magic_link_request(conn, email) do
-    if user = Accounts.get_user_by_email(email) do
+    with %{} = user <- Accounts.get_user_by_email(email),
+         {:ok, user} <- Accounts.allow_log_in(user) do
       # Carry the OAuth params in the magic-link URL, not just the session:
       # the link is usually opened in a different context (email client, other
       # device) where the session that stashed callback_url/state/PKCE is gone.
@@ -287,11 +310,7 @@ defmodule YouWeb.UserSessionController do
   end
 
   def verify_totp(conn, %{"totp" => %{"code" => code}}) do
-    user_id = get_session(conn, :totp_user_id)
-
-    if user_id do
-      user = Accounts.get_user!(user_id)
-
+    if user = pending_user(conn, :totp_user_id, "totp") do
       if Accounts.verify_totp(user, code) do
         audit_totp(conn, user, :success)
 
@@ -340,11 +359,7 @@ defmodule YouWeb.UserSessionController do
   end
 
   def verify_recovery_code(conn, %{"recovery" => %{"code" => code}}) do
-    user_id = get_session(conn, :totp_user_id)
-
-    if user_id do
-      user = Accounts.get_user!(user_id)
-
+    if user = pending_user(conn, :totp_user_id, "recovery_code") do
       case Accounts.verify_recovery_code(user, code) do
         {:ok, user} ->
           :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{
@@ -417,11 +432,7 @@ defmodule YouWeb.UserSessionController do
   end
 
   def verify_email_2fa(conn, %{"email_2fa" => %{"code" => code}}) do
-    user_id = get_session(conn, :email_2fa_user_id)
-
-    if user_id do
-      user = Accounts.get_user!(user_id)
-
+    if user = pending_user(conn, :email_2fa_user_id, "email_2fa") do
       case Accounts.verify_email_2fa_code(user, code) do
         :ok ->
           conn
@@ -447,16 +458,32 @@ defmodule YouWeb.UserSessionController do
   end
 
   def resend_email_2fa(conn, _params) do
-    case get_session(conn, :email_2fa_user_id) do
+    case pending_user(conn, :email_2fa_user_id, "email_2fa") do
       nil ->
         redirect(conn, to: ~p"/users/log-in")
 
-      user_id ->
-        user_id |> Accounts.get_user!() |> Accounts.send_email_2fa_code()
+      user ->
+        Accounts.send_email_2fa_code(user)
 
         conn
         |> put_flash(:info, "A new code has been sent to your email.")
         |> redirect(to: ~p"/users/log-in/email-2fa")
+    end
+  end
+
+  # The user who passed the first factor in this session and can still log in.
+  defp pending_user(conn, key, method) do
+    with user_id when not is_nil(user_id) <- get_session(conn, key),
+         user = Accounts.get_user!(user_id),
+         {:ok, user} <- Accounts.allow_log_in(user) do
+      user
+    else
+      nil ->
+        nil
+
+      {:error, reason} ->
+        audit_refusal(conn, %{user_id: get_session(conn, key)}, method, reason)
+        nil
     end
   end
 
