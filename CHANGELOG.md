@@ -10,6 +10,17 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.8.0](https://github.com/mandax/you/compare/v0.7.5...v0.8.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* The deactivated state has its own field. After the upgrade, make your directory send `active: false` again for each deactivated user, to fill the field. SCIM applies the `Operations` of a PATCH, answers 400 with a `scimType` to a bad value or operation, and answers 409 to `active: false` for the last admin who can log in. Userinfo and introspection refuse the token of a user who cannot log in. The headless log in can answer 403 `user_deactivated`.
+
+### Bug Fixes
+
+* keep a user that SCIM deactivates out until `active` is true again ([267ec12](https://github.com/mandax/you/commit/267ec124cf47865f996edb830ffa52a67bbd55af))
+
 ## [0.7.5](https://github.com/mandax/you/compare/v0.7.4...v0.7.5) (2026-12-27)
 
 
