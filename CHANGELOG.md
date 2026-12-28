@@ -10,6 +10,23 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.9.0](https://github.com/mandax/you/compare/v0.8.0...v0.9.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* The new `docker-compose.yml` needs version 0.7.0 or newer. Version 0.6.2 and older do not start with it: to go back to them, use the `docker-compose.yml` of that version. `docker cp` does not see files in `/tmp` and cannot copy a file to it: use `/data/you` for a backup. A restart empties `/tmp`, also of a crash dump: to keep the dumps, set `ERL_CRASH_DUMP` to a file in `/data/you`.
+
+### Features
+
+* run the container with a read-only root and no capability ([64155f6](https://github.com/mandax/you/commit/64155f68d04a0598e8a2164fd1e697033fdfe63d))
+
+
+### Bug Fixes
+
+* **deps:** update tailwind so that its download from GitHub works ([#217](https://github.com/mandax/you/issues/217)) ([948d5f2](https://github.com/mandax/you/commit/948d5f240100e673d1996f2dd0f75709972cce22))
+* run the release commands next to an instance that runs ([#219](https://github.com/mandax/you/issues/219)) ([b7ca418](https://github.com/mandax/you/commit/b7ca418a745c4a6dc96b0322cb0c5e1e197b5172))
+
 ## [0.8.0](https://github.com/mandax/you/compare/v0.7.5...v0.8.0) (2026-12-27)
 
 
