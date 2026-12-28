@@ -56,14 +56,15 @@ with any supported method:
 
 - **Password**,
 - **Magic link** (sent to their email),
-- **Passkey** (WebAuthn),
+- **Passkey** (WebAuthn; a security key must be able to store the passkey),
 - **Social login**: "Sign in with Google / GitHub / …" (see section 6).
 
 If the account has a second factor enrolled — TOTP or an emailed code — it is
 met before any authorization code is issued, whichever of these the user
 picked. A second factor belongs to the account, not to the method that proved
 the first one. Passkeys are the exception: a passkey is already a possession
-factor with user verification, so it stands alone.
+factor with user verification, so it stands alone. A passkey log in without
+user verification (a security key without a PIN) meets the second factor.
 
 After authenticating, the user sees a consent screen listing the scopes your app
 requested. They approve it, and You redirects back to your `callback_url`:
@@ -237,6 +238,7 @@ POST /api/auth/login
 | `:invalid_client` | `401` | `{"error": "invalid_client"}` |
 | `:not_first_party` | `403` | `{"error": "unauthorized_client", "error_description": "This client may not use the headless password grant."}` |
 | `:invalid_credentials` | `401` | `{"error": "invalid_credentials"}` |
+| `:user_deactivated` | `403` | `{"error": "user_deactivated", "error_description": "This account is deactivated."}` |
 | `:mfa_required` | `401` | `{"error": "mfa_required", "error_description": "A TOTP code is required."}` |
 | `:invalid_mfa` | `401` | `{"error": "invalid_mfa", "error_description": "The TOTP code is invalid."}` |
 

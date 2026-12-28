@@ -57,6 +57,64 @@ defmodule You.Accounts do
   end
 
   @doc """
+  Checks an email and a password for a log in.
+
+  Returns `{:ok, user}`, `{:error, :invalid_credentials}`, or the refusal of
+  `allow_log_in/1`. Only a correct password shows that refusal.
+  """
+  def authenticate_by_password(email, password) do
+    case get_user_by_email_and_password(email, password) do
+      nil -> {:error, :invalid_credentials}
+      user -> allow_log_in(user)
+    end
+  end
+
+  @doc """
+  Whether the account can log in: `{:ok, user}`, `{:error, :user_deactivated}`
+  or `{:error, :user_anonymized}`.
+
+  Each log in calls it after its first factor, to give the correct answer and
+  the audit line. The lookups of `You.Accounts.UserToken` enforce the
+  deactivation for each session and token.
+  """
+  def allow_log_in(%User{} = user) do
+    case User.block_reason(user) do
+      nil -> {:ok, user}
+      reason -> {:error, reason}
+    end
+  end
+
+  @doc """
+  Verifies a JWT of You and the account of its subject.
+
+  Returns `{:ok, claims, user}`. A token with no user subject (a service token)
+  gives nil as the user. A user who is gone or cannot log in gives
+  `{:error, :not_found}`; else the error is that of `You.JWT.verify/1`.
+  """
+  def verify_user_token(jwt) when is_binary(jwt) do
+    with {:ok, claims} <- You.JWT.verify(jwt),
+         {:ok, user} <- token_subject(claims) do
+      {:ok, claims, user}
+    end
+  end
+
+  # An app can set `type` with a custom claim, but not `sub`: only a service
+  # token has the slug of an app there.
+  defp token_subject(%{"type" => "service", "sub" => slug}) when is_binary(slug), do: {:ok, nil}
+
+  defp token_subject(%{"sub" => sub}) do
+    with {:ok, id} <- Ecto.Type.cast(:id, sub),
+         %User{} = user <- Repo.get(User, id),
+         nil <- User.block_reason(user) do
+      {:ok, user}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp token_subject(_claims), do: {:ok, nil}
+
+  @doc """
   Gets a single user.
 
   Raises `Ecto.NoResultsError` if the User does not exist.
@@ -552,13 +610,18 @@ defmodule You.Accounts do
   No token of that grant can appear after the revoke. An error from `redeem`
   does not roll back, so a code that failed its check stays used up.
 
-  Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`.
+  Returns `{:ok, user, scopes, app_slug, issued}` or `{:error, reason}`. The
+  reason is `:invalid_grant` for a user who cannot log in.
   """
   def redeem_grant(redeem, issue) when is_function(redeem, 0) and is_function(issue, 3) do
     {:ok, result} =
       Repo.transaction(fn ->
-        with {:ok, user, scopes, app_slug} <- redeem.() do
+        with {:ok, user, scopes, app_slug} <- redeem.(),
+             nil <- User.block_reason(user) do
           {:ok, user, scopes, app_slug, issue.(user, scopes, app_slug)}
+        else
+          {:error, reason} -> {:error, reason}
+          _block_reason -> {:error, :invalid_grant}
         end
       end)
 
@@ -972,17 +1035,16 @@ defmodule You.Accounts do
   Anonymizes a user's personal data for LGPD right to deletion.
 
   The user row stays (referential integrity) but is functionally dead.
-  All sessions, tokens, and recovery codes are deleted.
+  All sessions, tokens, recovery codes, passkeys, links to identity providers
+  and approved device requests are deleted.
   """
   def anonymize_user(%User{} = user) do
-    uuid = Ecto.UUID.generate()
-
     result =
       Repo.transact(fn ->
         updated =
           user
           |> Ecto.Changeset.change(%{
-            email: "redacted-#{uuid}@anonymized.you",
+            email: User.anonymized_email(),
             hashed_password: nil,
             totp_secret: nil,
             totp_enabled: false,
@@ -993,6 +1055,9 @@ defmodule You.Accounts do
         Repo.delete_all(from(t in UserToken, where: t.user_id == ^user.id))
         Repo.delete_all(from(r in RecoveryCode, where: r.user_id == ^user.id))
         Repo.delete_all(from(c in Consent, where: c.user_id == ^user.id))
+        Repo.delete_all(from(p in Passkey, where: p.user_id == ^user.id))
+        Repo.delete_all(from(f in FederatedIdentity, where: f.user_id == ^user.id))
+        You.DeviceAuthorizations.delete_approved(user)
 
         {:ok, updated}
       end)
@@ -1002,6 +1067,80 @@ defmodule You.Accounts do
     end
 
     result
+  end
+
+  @doc """
+  Creates the user of an upstream directory, with no password. The directory
+  vouches for the email, so the user is confirmed. With `active: false` the user
+  is deactivated.
+
+  Returns `{:ok, user}` or `{:error, changeset}`.
+  """
+  def create_provisioned_user(%{email: email} = attrs) do
+    state = if attrs[:active] == false, do: :deactivated_at, else: :confirmed_at
+
+    %User{}
+    |> User.email_changeset(%{email: email})
+    |> Ecto.Changeset.put_change(state, DateTime.utc_now(:second))
+    |> Repo.insert()
+  end
+
+  @doc """
+  Applies an update of an upstream directory in one transaction: `:email` and
+  `:active`. Without a key, that part does not change.
+
+  `active: false` deactivates the user: no log in, no session and no token. It
+  deletes the tokens and the approved device requests. The password, the passkeys
+  and the identity provider links stay. It also clears `confirmed_at`, as SCIM
+  always did. The caller then closes the open pages of the user
+  (`YouWeb.UserAuth.disconnect_live_sockets/1`).
+
+  `active: true` gives access back. It also confirms the user, because the
+  directory vouches for the email.
+
+  Returns `{:ok, user}`, `{:error, changeset}` for the email, or
+  `{:error, :last_admin}` when no other admin can log in: then nobody could open
+  the console. An error changes nothing.
+  """
+  def update_provisioned_user(%User{id: id}, attrs) do
+    Repo.transact(fn ->
+      with {:ok, user} <- id |> get_user!() |> change_provisioned_email(attrs),
+           do: set_active(user, attrs[:active])
+    end)
+  end
+
+  defp change_provisioned_email(%User{email: email} = user, %{email: new}) when new != email,
+    do: user |> User.email_changeset(%{email: new}) |> Repo.update()
+
+  defp change_provisioned_email(user, _attrs), do: {:ok, user}
+
+  defp set_active(user, nil), do: {:ok, user}
+
+  defp set_active(user, true) do
+    user
+    |> Ecto.Changeset.change(
+      deactivated_at: nil,
+      confirmed_at: user.confirmed_at || DateTime.utc_now(:second)
+    )
+    |> Repo.update()
+  end
+
+  defp set_active(user, false) do
+    updated =
+      user
+      |> Ecto.Changeset.change(
+        deactivated_at: user.deactivated_at || DateTime.utc_now(:second),
+        confirmed_at: nil
+      )
+      |> Repo.update!()
+
+    if user.is_admin and not You.Admin.active_admin?() do
+      {:error, :last_admin}
+    else
+      delete_all_user_tokens(user)
+      You.DeviceAuthorizations.delete_approved(user)
+      {:ok, updated}
+    end
   end
 
   @doc """
@@ -1271,7 +1410,8 @@ defmodule You.Accounts do
   Finds or creates a user by federated identity.
 
   - If a `FederatedIdentity` already exists for the given provider + subject,
-    returns the linked user (idempotent re-login).
+    returns the linked user (idempotent re-login). A user who cannot log in
+    gives the refusal of `allow_log_in/1`, here and in the next case.
   - If a user with the given email already exists, links the federated identity
     to that user **only when the IdP asserts the email is verified**. Linking to
     a pre-existing (typically password) account by email alone is an
@@ -1282,7 +1422,9 @@ defmodule You.Accounts do
 
   Pass `email_verified` from the IdP's `email_verified` claim.
 
-  Returns `{:ok, user}`, `{:error, :email_not_verified}`, or `{:error, reason}`.
+  Returns `{:ok, user}`, `{:error, :email_not_verified}`,
+  `{:error, :user_anonymized}`, `{:error, :user_deactivated}`, or
+  `{:error, reason}`.
   """
   def find_or_create_user_by_federated_identity(provider, subject, email, email_verified \\ false)
       when is_binary(provider) and is_binary(subject) and is_binary(email) do
@@ -1291,14 +1433,19 @@ defmodule You.Accounts do
       create_user_with_federated_identity(provider, subject, email, email_verified)
     else
       %FederatedIdentity{} = fed ->
-        {:ok, get_user!(fed.user_id)}
+        linked_user(fed)
 
       %User{} = existing when email_verified ->
-        link_federated_identity(existing, provider, subject, email)
+        with {:ok, user} <- allow_log_in(existing),
+             do: link_federated_identity(user, provider, subject, email)
 
       %User{} ->
         {:error, :email_not_verified}
     end
+  end
+
+  defp linked_user(%FederatedIdentity{user_id: user_id}) do
+    user_id |> get_user!() |> allow_log_in()
   end
 
   defp link_federated_identity(%User{} = user, provider, subject, email) do
@@ -1426,23 +1573,39 @@ defmodule You.Accounts do
         attrs
       end
 
-    %Passkey{}
-    |> Passkey.changeset(Map.put(attrs, :user_id, user_id))
-    |> Repo.insert()
+    result =
+      %Passkey{}
+      |> Passkey.changeset(Map.put(attrs, :user_id, user_id))
+      |> Repo.insert()
+
+    with {:ok, _passkey} <- result, do: audit_passkey(user_id, "add_passkey")
+
+    result
   end
 
   @doc """
-  Updates the sign count for a passkey after successful authentication.
+  Stores the sign count of an authentication, if it is valid.
 
-  This is used for clone detection: if the stored sign count is ever *greater*
-  than the one returned by the authenticator, the credential may have been
-  cloned and should be rejected.
+  The count must be greater than the stored count (WebAuthn section 7.2). The
+  exception is an authenticator with no counter, for example a synced passkey:
+  it always sends 0, and the stored count is also 0.
+
+  The condition is in the update, so only one of two requests with the same
+  count passes. Returns `:ok` or `{:error, :sign_count_not_greater}`.
   """
-  def update_passkey_sign_count(%Passkey{} = passkey, sign_count)
+  def update_passkey_sign_count(%Passkey{id: id}, sign_count)
       when is_integer(sign_count) and sign_count >= 0 do
-    passkey
-    |> Ecto.Changeset.change(sign_count: sign_count)
-    |> Repo.update()
+    accepted =
+      from p in Passkey,
+        where: p.id == ^id,
+        where: p.sign_count < ^sign_count or (p.sign_count == 0 and ^sign_count == 0)
+
+    case Repo.update_all(accepted,
+           set: [sign_count: sign_count, updated_at: DateTime.utc_now(:second)]
+         ) do
+      {1, _} -> :ok
+      {0, _} -> {:error, :sign_count_not_greater}
+    end
   end
 
   @doc """
@@ -1450,10 +1613,19 @@ defmodule You.Accounts do
   deleted, `{0, nil}` if not found (or not owned by this user).
   """
   def delete_user_passkey(%User{id: user_id}, passkey_id) do
-    Repo.delete_all(
-      from p in Passkey,
-        where: p.id == ^passkey_id and p.user_id == ^user_id
-    )
+    result =
+      Repo.delete_all(
+        from p in Passkey,
+          where: p.id == ^passkey_id and p.user_id == ^user_id
+      )
+
+    with {1, _} <- result, do: audit_passkey(user_id, "remove_passkey")
+
+    result
+  end
+
+  defp audit_passkey(user_id, action) do
+    :telemetry.execute([:you, :audit, :account, :update], %{}, %{user_id: user_id, action: action})
   end
 
   ## Token helper

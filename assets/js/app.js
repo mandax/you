@@ -116,11 +116,9 @@ document.addEventListener("DOMContentLoaded", () => {
   btn.addEventListener("click", async () => {
     btn.disabled = true
     try {
-      const email = document.querySelector("input[name='user[email]']")?.value || undefined
       await authenticatePasskey(
         btn.dataset.startUrl || "/users/log-in/passkey/start",
         btn.dataset.finishUrl || "/users/log-in/passkey/finish",
-        email,
       )
     } catch (err) {
       console.error("Passkey sign-in failed:", err)

@@ -111,7 +111,9 @@ defmodule You.Audit.HandlerTest do
     log =
       capture_log(fn ->
         :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{email: email})
-        :telemetry.execute([:you, :audit, :login, :attempt], %{}, %{email: {email}})
+        # Not through telemetry: You.Audit.Streamer keeps each event, and
+        # GET /api/v1/audit cannot encode this one in a later test.
+        Handler.handle_event([:you, :audit, :login, :attempt], %{}, %{email: {email}}, nil)
       end)
 
     assert log =~ "lost login:attempt"

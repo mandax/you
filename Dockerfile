@@ -29,7 +29,7 @@
 # ---- Build stage ----
 # The two images have the same Alpine release, so the NIFs and the Erlang VM
 # run on the musl and OpenSSL that they were built with. Update both together.
-FROM hexpm/elixir:1.19.5-erlang-28.5.0.5-alpine-3.24.1@sha256:45ce5ec31b04d8ecdacd264f5419a591fb3ec0ea40be1c87a89b93aa170bc229 AS builder
+FROM hexpm/elixir:1.19.7-erlang-28.5.0.11-alpine-3.24.4@sha256:ca6bae4f678926d9c326c479081046124024c040795ca5bfe2cc5003a540ba35 AS builder
 
 # build-base/git for native deps. The tailwind and esbuild hex packages
 # download their own standalone binaries, so the image needs no Node.

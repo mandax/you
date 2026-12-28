@@ -1,0 +1,63 @@
+name: Image
+
+# Each pull request builds the image, starts it and scans it. There is no path
+# filter: almost each file goes into the build.
+# Each week, the scan reads the newest published image: a fix that came out
+# after the release needs a new release.
+on:
+  pull_request:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ${{ github.event_name == 'pull_request' && 'you:check' || format('ghcr.io/{0}:latest', github.repository) }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - if: github.event_name == 'pull_request'
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          no-cache-filters: runtime
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The compose file of this commit, with the image of this commit.
+      - name: Start
+        if: github.event_name == 'pull_request'
+        env:
+          PHX_HOST: localhost
+          PHX_SCHEME: http
+        run: |
+          docker tag "$IMAGE" "ghcr.io/mandax/you:latest"
+          docker compose up --detach --wait --pull never
+          docker compose exec -T you sh -c 'test -w /var/log/you && test -s /data/you/you.db'
+
+      - name: Show the logs
+        if: failure() && github.event_name == 'pull_request'
+        env:
+          PHX_HOST: localhost
+        run: docker compose logs
+
+      - name: Scan
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}
+          version: v0.77.0
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"

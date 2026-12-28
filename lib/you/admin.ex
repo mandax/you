@@ -180,6 +180,13 @@ defmodule You.Admin do
   @doc "How many users are You admins."
   def count_admins, do: Repo.aggregate(from(u in User, where: u.is_admin), :count)
 
+  @doc "Whether at least one admin can log in."
+  def active_admin? do
+    from(u in User, where: u.is_admin)
+    |> Repo.all()
+    |> Enum.any?(&is_nil(User.block_reason(&1)))
+  end
+
   @doc """
   Lists users matching `filters`, with their passkey and federated-identity
   counts, ordered by email. `:limit`/`:offset` in `opts` page the result
@@ -195,7 +202,7 @@ defmodule You.Admin do
     * `:email` — literal substring match, with no pattern language: `%` and
       `_` match themselves. Case-insensitive for ASCII only, so `JOSÉ` will
       not find `josé`.
-    * `:status` — `"confirmed"` or `"unconfirmed"`
+    * `:status` — `"confirmed"`, `"unconfirmed"` or `"deactivated"`
     * `:app_id` — the user has an explicit role assignment in this app
     * `:role` — the user has an **explicit assignment** of this role, in some
       app or (with `:app_id`) in that one. Deliberately not the *effective*
@@ -245,7 +252,12 @@ defmodule You.Admin do
   defp filter_by_status(query, "confirmed"),
     do: from(u in query, where: not is_nil(u.confirmed_at))
 
-  defp filter_by_status(query, "unconfirmed"), do: from(u in query, where: is_nil(u.confirmed_at))
+  defp filter_by_status(query, "unconfirmed"),
+    do: from(u in query, where: is_nil(u.confirmed_at) and is_nil(u.deactivated_at))
+
+  defp filter_by_status(query, "deactivated"),
+    do: from(u in query, where: not is_nil(u.deactivated_at))
+
   defp filter_by_status(query, _), do: query
 
   defp filter_by_app_role(query, nil, nil), do: query

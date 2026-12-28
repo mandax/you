@@ -40,6 +40,7 @@ Validation failures add a `details` map of field errors:
 | `401`  | Missing or wrong bearer token (`invalid_token`) |
 | `403`  | API disabled, no token configured (`management_api_disabled`) |
 | `404`  | Unknown id (`not_found`) |
+| `413`  | JSON body larger than 1 MB |
 | `422`  | Invalid payload (`validation_failed` + `details`) |
 | `429`  | Rate limited (`rate_limited`) |
 
@@ -114,8 +115,8 @@ curl -X DELETE -H "Authorization: Bearer $API_TOKEN" \
 ```
 
 Users are never hard-deleted (LGPD). The email is replaced with a random
-`redacted-…@anonymized.you` address and all credentials, tokens, and consents
-are wiped. `200` with the anonymized user under `data`.
+`redacted-…@anonymized.you` address and all credentials, identity provider
+links, tokens, and consents are wiped. `200` with the anonymized user under `data`.
 
 ## Apps
 
@@ -382,6 +383,41 @@ then `YOU_BUNDLE_PASSWORD`, then an interactive prompt. There is deliberately
 no `--password` flag: a password on a command line lands in shell history, in
 `ps` output, and in CI logs. For CI, mount a secret and point
 `YOU_BUNDLE_PASSWORD_FILE` at it.
+
+## SCIM and the `active` attribute
+
+`PUT`, `PATCH` and `POST` on `/scim/v2/Users` accept `active` and `userName` at
+the top level of the body. `PATCH` also accepts `Operations` (RFC 7644 section
+3.5.2), with a `path` or with a map of attributes as the `value`:
+
+```json
+{
+  "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+  "Operations": [{ "op": "replace", "path": "active", "value": false }]
+}
+```
+
+| Request | Result |
+|---------|--------|
+| `active: false` | The user cannot log in and gets no token. The sessions, codes and refresh tokens end. The password, passkeys, provider links and roles stay |
+| `active: true` | The user can log in again, and the email is confirmed |
+| no `active` | No change. A new user is active |
+
+- `active` in an answer is also `false` for a user who did not confirm the email
+  yet. That user can still log in.
+- `active` can be a boolean, or the string "true" or "false" in any case.
+- You ignores each other attribute. The names and `op` are not case-sensitive.
+- A bad request is a `400` with a `scimType`, for example `invalidValue` for a
+  bad `active`, or `mutability` for `remove` of `active` or `userName`.
+- `active: false` for the last admin who can log in is a `409`.
+- A request with an error changes nothing.
+- `/oauth/userinfo`, `/oauth/introspect` and `You.SDK.verify_token/2` refuse an
+  earlier access token immediately. An app that checks only the signature
+  accepts it until it expires.
+- The state has its own field, `users.deactivated_at`. After the upgrade that
+  adds it, send `active: false` again for each deactivated user, to fill it.
+- After a rollback, or a time with two versions on one database, send each
+  `active` change of that time again, `false` and also `true`.
 
 ## Which API should I use?
 

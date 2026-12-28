@@ -22,7 +22,7 @@ Apps never touch You's database. Communication goes through:
 
 | Layer | Choice |
 |-------|--------|
-| Runtime | Elixir 1.19.5 / Erlang 29.0.1 |
+| Runtime | Elixir 1.19.7 / Erlang 28.5.0.11 |
 | Web | Phoenix 1.8.7 / Bandit |
 | Database | SQLite via ecto_sqlite3 / exqlite |
 | Auth foundation | `mix phx.gen.auth` |
@@ -137,6 +137,7 @@ headlessly at `/api/auth/*` (client_id + client_secret).
 - [Deployment](docs/ops/deploy.md): production deployment guide
 - [App hostnames](docs/ops/app-hostnames.md): why per-app login hostnames exist, and which decisions are the Operator's versus the Admin's
 - [Release](docs/ops/release.md): how a maintainer makes a release
+- [Security policy](SECURITY.md): how to report a vulnerability, and which versions get repairs
 - [Changelog](CHANGELOG.md): what changed per release — **read this before upgrading**, some releases need operator action
 
 ## Domain Language

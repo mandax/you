@@ -83,7 +83,7 @@ An optional second factor on login using TOTP (time-based one-time passwords) or
 
 A second factor belongs to the *account*, not to the method that proved the first one. Every first factor meets it: password, magic link, and any identity provider all pass through `YouWeb.SecondFactor` before an authorization code is issued, and the headless grant refuses with `mfa_required` until the client resubmits with `totp_code` or `email_2fa_code`. Until #112 only the password path checked, which made a magic link a way around an enrolled authenticator.
 
-Passkeys are the exception: a passkey is already a possession factor with user verification, so it stands alone rather than being a first factor awaiting a second.
+Passkeys are the exception: a passkey is already a possession factor with user verification, so it stands alone rather than being a first factor awaiting a second. When the authenticator reports no user verification, the exception does not apply, and the account's second factor is met.
 _Avoid_: MFA, two-step verification
 
 **Guest**:
@@ -137,8 +137,12 @@ A record that a user authorized an app with specific grant scopes. Stored in the
 _Avoid_: Authorization grant, permission record, approval
 
 **Anonymization**:
-The LGPD-compliant deletion method: personal fields (email, password hash, TOTP secret) are nulled or replaced with redacted values. The user row stays for referential integrity with app caches. No login possible after anonymization.
+The LGPD-compliant deletion method: personal fields (email, password hash, TOTP secret) are nulled or replaced with redacted values. Passkeys, tokens and identity provider links are deleted. The user row stays for referential integrity with app caches. No login possible after anonymization: a later login with the same identity provider makes a new account.
 _Avoid_: Hard delete, cascade delete, account removal
+
+**Deactivation**:
+The state of an account whose `active` an upstream directory set to `false` over SCIM (`users.deactivated_at`). The user gets no session and no token by any log in, and the sessions, codes and refresh tokens of before are deleted. The email, password, passkeys, identity provider links and roles stay, so `active: true` gives the same access back. It is not the same as an account with no confirmed email, which can log in. You refuses to deactivate the last admin who can log in.
+_Avoid_: Suspension, lock, unconfirmed
 
 **IAM Token Cache** (`iam_tokens` table in each app, optional):
 Lightweight local cache stored in each app's database. Stores `you_user_id`, username, email, role, and last validated timestamp. Used for display and graceful degradation when You is unreachable.

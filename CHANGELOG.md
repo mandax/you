@@ -10,6 +10,63 @@ the source, including into an air-gapped checkout.
 one you are moving to — not only the newest. `docker compose pull` crosses all
 of them at once.
 
+## [0.8.0](https://github.com/mandax/you/compare/v0.7.5...v0.8.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* The deactivated state has its own field. After the upgrade, make your directory send `active: false` again for each deactivated user, to fill the field. SCIM applies the `Operations` of a PATCH, answers 400 with a `scimType` to a bad value or operation, and answers 409 to `active: false` for the last admin who can log in. Userinfo and introspection refuse the token of a user who cannot log in. The headless log in can answer 403 `user_deactivated`.
+
+### Bug Fixes
+
+* keep a user that SCIM deactivates out until `active` is true again ([267ec12](https://github.com/mandax/you/commit/267ec124cf47865f996edb830ffa52a67bbd55af))
+
+## [0.7.5](https://github.com/mandax/you/compare/v0.7.4...v0.7.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **console:** check the session and the admin role at each mount ([#213](https://github.com/mandax/you/issues/213)) ([1308635](https://github.com/mandax/you/commit/1308635a4360d0de87089f4251bf9967ce24db2e))
+
+## [0.7.4](https://github.com/mandax/you/compare/v0.7.3...v0.7.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* make each passkey challenge valid one time and ask for a recent log in ([#209](https://github.com/mandax/you/issues/209)) ([5284c0b](https://github.com/mandax/you/commit/5284c0b00383c5e9cc4c315f32154ee412e48f22))
+
+## [0.7.3](https://github.com/mandax/you/compare/v0.7.2...v0.7.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* make passkey registration and passkey log in work in a browser ([#207](https://github.com/mandax/you/issues/207)) ([7fbec74](https://github.com/mandax/you/commit/7fbec746963f9d3bfdaa9834ffffc4b12543493e))
+
+## [0.7.2](https://github.com/mandax/you/compare/v0.7.1...v0.7.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **deps:** update the packages with open security advisories ([#205](https://github.com/mandax/you/issues/205)) ([54cdb9c](https://github.com/mandax/you/commit/54cdb9c3447f682df90d825aaceca4c7a748c71f))
+
+## [0.7.1](https://github.com/mandax/you/compare/v0.7.0...v0.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **docker:** update Erlang so that the image starts on processors with a large signal stack ([#203](https://github.com/mandax/you/issues/203)) ([6c0597e](https://github.com/mandax/you/commit/6c0597e147a5ddce0b1ebd6b2ce6389aed1ca0cc))
+
+## [0.7.0](https://github.com/mandax/you/compare/v0.6.2...v0.7.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* Read "Upgrade from version 0.6.2 or older" in `docs/ops/deploy.md` before you upgrade. The audit files move from `/app/priv/log` in the container to `/var/log/you`: copy the old files out first, and get the new `docker-compose.yml`, which adds the `you-logs` volume. A host folder on `/var/log/you` must belong to `10001:10001`. The app cannot write to `/app`, so `DATABASE_PATH` must be an absolute path in a volume. The image does not have `bash` and `openssl`.
+
+### Bug Fixes
+
+* write the audit files to /var/log/you and build the image on Alpine 3.24 ([ac0440b](https://github.com/mandax/you/commit/ac0440bdcd75c03b1f61acec5e3e499b2e5fa62d))
+
 ## [0.6.2](https://github.com/mandax/you/compare/v0.6.1...v0.6.2) (2026-12-16)
 
 

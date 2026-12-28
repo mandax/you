@@ -7,6 +7,10 @@ defmodule You.Accounts.User do
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime
+    # Set by `You.Accounts.update_provisioned_user/2`. Not the same as an
+    # account that never confirmed its email: that account can log in, this one
+    # cannot.
+    field :deactivated_at, :utc_datetime
     field :authenticated_at, :utc_datetime, virtual: true
     field :totp_secret, :string
     field :totp_enabled, :boolean, default: false
@@ -52,6 +56,9 @@ defmodule You.Accounts.User do
       |> validate_required([:email])
       |> validate_format(:email, email_format(), message: "must have the @ sign and no spaces")
       |> validate_length(:email, max: 160)
+      |> validate_change(:email, fn :email, email ->
+        if anonymized_email?(email), do: [email: "is reserved"], else: []
+      end)
 
     if Keyword.get(opts, :validate_unique, true) do
       changeset
@@ -141,6 +148,34 @@ defmodule You.Accounts.User do
       |> delete_change(:password)
     else
       changeset
+    end
+  end
+
+  @anonymized_email ~r/\Aredacted-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}@anonymized\.you\z/
+
+  @doc """
+  A new email for an account that `You.Accounts.anonymize_user/1` erases. No
+  person can choose an email of this form (`email_changeset/3`).
+  """
+  def anonymized_email, do: "redacted-#{Ecto.UUID.generate()}@anonymized.you"
+
+  @doc """
+  Whether `You.Accounts.anonymize_user/1` erased this account. The row stays,
+  but nobody can use the account.
+  """
+  def anonymized?(%__MODULE__{email: email}), do: anonymized_email?(email)
+
+  defp anonymized_email?(email), do: is_binary(email) and email =~ @anonymized_email
+
+  @doc """
+  Why this account can get no session and no token: `:user_anonymized`,
+  `:user_deactivated`, or nil when it can.
+  """
+  def block_reason(%__MODULE__{} = user) do
+    cond do
+      anonymized?(user) -> :user_anonymized
+      user.deactivated_at -> :user_deactivated
+      true -> nil
     end
   end
 

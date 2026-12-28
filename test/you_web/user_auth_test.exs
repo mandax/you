@@ -42,6 +42,17 @@ defmodule YouWeb.UserAuthTest do
       assert get_session(conn, :to_be_removed)
     end
 
+    test "uses the stored page one time when re-authenticating", %{conn: conn, user: user} do
+      conn =
+        conn
+        |> assign(:current_scope, Scope.for_user(user))
+        |> put_session(:user_return_to, "/hello")
+        |> UserAuth.log_in_user(user)
+
+      assert redirected_to(conn) == "/hello"
+      refute get_session(conn, :user_return_to)
+    end
+
     test "clears session when user does not match when re-authenticating", %{
       conn: conn,
       user: user
@@ -133,6 +144,16 @@ defmodule YouWeb.UserAuthTest do
       assert get_session(conn, :user_token) == user_token
     end
 
+    test "gives a session with no live_socket_id its id", %{conn: conn, user: user} do
+      token = Accounts.generate_user_session_token(user)
+      conn = conn |> put_session(:user_token, token) |> UserAuth.fetch_current_scope_for_user([])
+      id = get_session(conn, :live_socket_id)
+      YouWeb.Endpoint.subscribe(id)
+
+      UserAuth.disconnect_live_sockets(user)
+      assert_receive %Phoenix.Socket.Broadcast{topic: ^id, event: "disconnect"}
+    end
+
     test "authenticates user from cookies", %{conn: conn, user: user} do
       logged_in_conn =
         conn |> fetch_cookies() |> UserAuth.log_in_user(user, %{"remember_me" => "true"})
@@ -209,6 +230,7 @@ defmodule YouWeb.UserAuthTest do
 
       conn =
         conn
+        |> Phoenix.Controller.put_format("html")
         |> fetch_flash()
         |> assign(:current_scope, Scope.for_user(user))
         |> UserAuth.require_sudo_mode([])

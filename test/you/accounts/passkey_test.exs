@@ -141,7 +141,7 @@ defmodule You.Accounts.PasskeyTest do
       assert Accounts.get_passkey_by_credential_id(:crypto.strong_rand_bytes(16)) == nil
     end
 
-    test "update_passkey_sign_count/2 updates the counter" do
+    test "update_passkey_sign_count/2 stores only a count that goes up" do
       user = user_fixture()
       credential_id = :crypto.strong_rand_bytes(16)
 
@@ -152,8 +152,16 @@ defmodule You.Accounts.PasskeyTest do
           sign_count: 0
         })
 
-      assert {:ok, updated} = Accounts.update_passkey_sign_count(passkey, 5)
-      assert updated.sign_count == 5
+      assert :ok = Accounts.update_passkey_sign_count(passkey, 0)
+      assert :ok = Accounts.update_passkey_sign_count(passkey, 5)
+
+      # `passkey` still has the count from before, as in a request that races.
+      for count <- [5, 4, 0] do
+        assert {:error, :sign_count_not_greater} =
+                 Accounts.update_passkey_sign_count(passkey, count)
+      end
+
+      assert Accounts.get_passkey_by_credential_id(credential_id).sign_count == 5
     end
 
     test "delete_user_passkey/2 deletes scoped to the owner" do

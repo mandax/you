@@ -9,8 +9,10 @@ defmodule YouWeb.SecondFactor do
   magic link — or signing in through any enabled provider — was enough to skip
   the second factor entirely.
 
-  Passkeys do not pass through here. A passkey is already a possession factor
-  with user verification; it is not a first factor awaiting a second one.
+  A passkey log in with user verification does not pass through here: it is
+  already possession plus a PIN or biometrics, not a first factor awaiting a
+  second one. Without user verification (a security key without a PIN) it
+  proves possession only, and meets the second factor like any other method.
   """
   use YouWeb, :verified_routes
 
@@ -41,29 +43,37 @@ defmodule YouWeb.SecondFactor do
 
   @doc """
   Returns `{:challenge, conn}` redirecting to the second factor the account is
-  enrolled in, or `:none` when it has none.
+  enrolled in, or `:none` when it has none. See `start_challenge/2`.
+  """
+  def challenge(conn, user) do
+    with {:challenge, conn, path} <- start_challenge(conn, user) do
+      {:challenge, redirect(conn, to: path)}
+    end
+  end
+
+  @doc """
+  Starts the challenge as `challenge/2` does, but returns
+  `{:challenge, conn, path}` and leaves the response to the caller. For a caller
+  that answers `fetch` with JSON.
+
+  For an account with email 2FA, each call sends an email with a new code, and
+  the code of an earlier email is no longer valid.
 
   The pending user is stashed in the session rather than logged in, so the
   challenge pages have someone to verify without the browser holding a session
   that already counts as authenticated.
   """
-  def challenge(conn, user)
+  def start_challenge(conn, user)
 
-  def challenge(conn, %{totp_enabled: true} = user) do
-    {:challenge,
-     conn
-     |> put_session(:totp_user_id, user.id)
-     |> redirect(to: ~p"/users/log-in/totp")}
+  def start_challenge(conn, %{totp_enabled: true} = user) do
+    {:challenge, put_session(conn, :totp_user_id, user.id), ~p"/users/log-in/totp"}
   end
 
-  def challenge(conn, %{email_2fa_enabled: true} = user) do
+  def start_challenge(conn, %{email_2fa_enabled: true} = user) do
     Accounts.send_email_2fa_code(user)
 
-    {:challenge,
-     conn
-     |> put_session(:email_2fa_user_id, user.id)
-     |> redirect(to: ~p"/users/log-in/email-2fa")}
+    {:challenge, put_session(conn, :email_2fa_user_id, user.id), ~p"/users/log-in/email-2fa"}
   end
 
-  def challenge(_conn, _user), do: :none
+  def start_challenge(_conn, _user), do: :none
 end

@@ -58,13 +58,13 @@ Events subscribe per endpoint:
 |-------|----------------|
 | `user.registered` | `user_id`, `email` |
 | `user.anonymized` | `user_id` |
-| `login:attempt` | `user_id`, `email`, `result` |
-| `login:totp` | `user_id`, `result` |
+| `login:attempt` | `method`, `result`, `request_host_claimed` (the `Host` header, not validated; absent for the headless API), `user_id` and `email` (absent on a failure where You does not know them), `reason` on some failures |
+| `login:totp` | `user_id`, `result`, `reason` on some failures |
 | `admin:action` | `admin_user_id`, `action`, `target` |
 | `token:exchange` | `user_id`, `scopes` |
 | `token:revoke` | `user_id`, `jti` |
 | `token:refresh` | `user_id` |
-| `account:update` | `user_id`, `action` |
+| `account:update` | `user_id`, `action` (for example `add_passkey`, `remove_passkey`) |
 | `consent:grant` / `consent:revoke` | `user_id`, `app_slug`, `scopes` |
 
 ## Delivery policy

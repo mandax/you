@@ -145,6 +145,25 @@ defmodule YouWeb.GuestAuthTest do
       assert user["id"] == guest["user"]["id"]
     end
 
+    test "refuses the token of an anonymized guest", ctx do
+      guest = guest!(ctx)
+      user = You.Accounts.get_user!(guest["user"]["id"])
+      {:ok, anonymized} = You.Accounts.anonymize_user(user)
+
+      conn =
+        build_conn()
+        |> put_req_header("authorization", "Bearer #{guest["access_token"]}")
+        |> post(~p"/api/auth/upgrade", %{
+          "client_id" => ctx.app.slug,
+          "client_secret" => ctx.secret,
+          "email" => "person@example.com",
+          "password" => AccountsFixtures.valid_user_password()
+        })
+
+      assert %{"error" => _} = json_response(conn, 401)
+      assert You.Accounts.get_user!(user.id).email == anonymized.email
+    end
+
     test "a request with no guest token is refused", ctx do
       conn =
         post(build_conn(), ~p"/api/auth/upgrade", %{
