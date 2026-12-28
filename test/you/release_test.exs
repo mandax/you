@@ -21,4 +21,16 @@ defmodule You.ReleaseTest do
     assert Admin.apps_with_invalid_slug() == []
     assert ExUnit.CaptureIO.capture_io(&You.Release.audit_slugs/0) =~ "All app slugs satisfy"
   end
+
+  # The start next to an instance that runs is in `.github/workflows/image.yml`:
+  # here, the app of the suite already runs.
+  test "bootstrap_admin/2 creates the first admin" do
+    output =
+      ExUnit.CaptureIO.capture_io(fn ->
+        You.Release.bootstrap_admin("first@example.com", "a-strong-password!")
+      end)
+
+    assert output =~ "Admin user created successfully."
+    assert %{is_admin: true} = You.Accounts.get_user_by_email("first@example.com")
+  end
 end

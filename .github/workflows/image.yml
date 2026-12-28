@@ -47,6 +47,20 @@ jobs:
           docker compose up --detach --wait --pull never
           docker compose exec -T you sh -c 'test -w /var/log/you && test -s /data/you/you.db'
 
+      # The command of docs/quickstart.md, and the app of the single-app mode.
+      - name: First admin and first app
+        if: github.event_name == 'pull_request'
+        env:
+          PHX_HOST: localhost
+          PHX_SCHEME: http
+        run: |
+          docker compose exec -T you bin/you eval \
+            'You.Release.bootstrap_admin("you@example.com", "a-long-password")'
+          docker compose exec -T you bin/you eval 'You.Release.audit_slugs()'
+          count() { docker compose exec -T you sqlite3 /data/you/you.db "$1"; }
+          test "$(count 'SELECT count(*) FROM users WHERE is_admin')" = 1
+          test "$(count 'SELECT count(*) FROM apps')" = 1
+
       - name: Show the logs
         if: failure() && github.event_name == 'pull_request'
         env:
