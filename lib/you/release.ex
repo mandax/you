@@ -28,8 +28,8 @@ defmodule You.Release do
       bin/you eval 'You.Release.bootstrap_admin("admin@example.com", "password")'
   """
   def bootstrap_admin(email, password) do
-    load_app()
     migrate()
+    start_app()
 
     case You.Admin.bootstrap_admin(email, password) do
       {:ok, %{is_admin: true}} ->
@@ -170,8 +170,14 @@ defmodule You.Release do
     System.halt(1)
   end
 
+  # `eval` runs in its own VM, next to the instance that runs. That instance has
+  # the port, so the endpoint starts here with no server.
   defp start_app do
     load_app()
+
+    endpoint = Application.get_env(@app, YouWeb.Endpoint, [])
+    Application.put_env(@app, YouWeb.Endpoint, Keyword.put(endpoint, :server, false))
+
     {:ok, _} = Application.ensure_all_started(@app)
   end
 
