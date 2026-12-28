@@ -255,8 +255,12 @@ The `docker-compose.yml` gives the container a read-only root file system, a
 
 - It needs an image newer than 0.6.2. Version 0.6.2 and older do not start with
   it.
-- `docker cp` and `docker compose cp` do not see files in `/tmp`. Write a backup
-  to `/data/you`, as the [quickstart](../quickstart.md#7-back-it-up) does.
+- `docker cp` and `docker compose cp` do not see files in `/tmp`, and cannot copy
+  a file to it. Use `/data/you`, as the backup of the
+  [quickstart](../quickstart.md#7-back-it-up) does.
+- A restart empties `/tmp`, so a crash dump of the Erlang VM
+  (`/tmp/erl_crash.dump`) goes away with it. To keep the dumps, set
+  `ERL_CRASH_DUMP` to a file in `/data/you`. A dump can contain secrets.
 - Root in the container (`docker compose exec -u 0`) cannot read the files of
   You. Use the default user.
 
