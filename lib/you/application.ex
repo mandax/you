@@ -14,20 +14,21 @@ defmodule You.Application do
       # broadcast with no PubSub behind it reaches no other node.
       {Phoenix.PubSub, name: You.PubSub},
       You.Cache,
-      # Seeds console-editable settings from the environment, then provisions
-      # the single app. Both are no-ops after their first successful boot, and
-      # both need You.Repo. They come before the endpoint because `you_mode`
-      # is one of the settings they seed: starting them later would leave a
-      # window where the first requests are served as multi mode.
+      # Seeds console-editable settings from the environment. A no-op after its
+      # first successful boot. It comes before the endpoint because `you_mode`
+      # is one of the settings it seeds: starting it later would leave a window
+      # where the first requests are served as multi mode.
       You.Settings.EnvSeed,
-      You.Mode.Provisioner,
       You.IdentityProviders.Seeder,
       {DNSCluster, query: Application.get_env(:you, :dns_cluster_query) || :ignore},
       You.Accounts.CookieSync,
       You.IAM.Server,
       You.Accounts.JtiCleanup,
       YouWeb.RateLimit,
-      YouWeb.Endpoint
+      YouWeb.Endpoint,
+      # Provisions the single app. It comes after the endpoint because the
+      # default callback URL of the app is the URL of the endpoint.
+      You.Mode.Provisioner
     ]
 
     children =

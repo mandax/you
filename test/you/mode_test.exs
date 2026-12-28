@@ -29,6 +29,14 @@ defmodule You.ModeTest do
   end
 
   describe "provisioning" do
+    test "starts after the endpoint, which gives the default callback URL" do
+      # The supervisor lists its children from the last start to the first.
+      started = for {id, _, _, _} <- Supervisor.which_children(You.Supervisor), do: id
+
+      assert Enum.find_index(started, &(&1 == Mode.Provisioner)) <
+               Enum.find_index(started, &(&1 == YouWeb.Endpoint))
+    end
+
     test "creates the app from the environment" do
       single_mode(
         slug: "solo",
