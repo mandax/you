@@ -250,10 +250,24 @@ version. `bootstrap_admin/2` also runs migrations.
    `docker-compose.yml`, which adds `you-logs`. With `docker run`, add
    `-v you-logs:/var/log/you`.
 
+The `docker-compose.yml` gives the container a read-only root file system, a
+`/tmp` in memory and no Linux capability:
+
+- It needs an image newer than 0.6.2. Version 0.6.2 and older do not start with
+  it.
+- `docker cp` and `docker compose cp` do not see files in `/tmp`, and cannot copy
+  a file to it. Use `/data/you`, as the backup of the
+  [quickstart](../quickstart.md#7-back-it-up) does.
+- A restart empties `/tmp`, so a crash dump of the Erlang VM
+  (`/tmp/erl_crash.dump`) goes away with it. To keep the dumps, set
+  `ERL_CRASH_DUMP` to a file in `/data/you`. A dump can contain secrets.
+- Root in the container (`docker compose exec -u 0`) cannot read the files of
+  You. Use the default user.
+
 To go back to version 0.6.2:
 
-1. Set `YOU_VERSION=0.6.2` and deploy. The new `docker-compose.yml` also starts
-   that image. With `docker run`, use the tag `0.6.2`.
+1. Set `YOU_VERSION=0.6.2`, and deploy with the `docker-compose.yml` of that
+   version. With `docker run`, use the tag `0.6.2`, with no `--read-only`.
 2. Version 0.6.2 writes the audit files in the container again, at
    `/app/priv/log`. Copy them out before the next deploy, as in step 1 of the
    upgrade.
